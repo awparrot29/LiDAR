@@ -1,0 +1,339 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		172ED21CC2AD57B5E52FCB1C /* FrameWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CF79720E9F1EB67B44F82D3 /* FrameWriter.swift */; };
+		1D7B971144DCBD84A4AAE5A8 /* SkeletonPlaybackView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28B1753850435DE7E0AF755F /* SkeletonPlaybackView.swift */; };
+		2E110382B455ADA07C87E82B /* SessionListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56EFB7157ED348AF9B6950F8 /* SessionListView.swift */; };
+		45F718B74E4F3C863CA3097B /* AngleCalculator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 522574F43FD09ED0EF7355FE /* AngleCalculator.swift */; };
+		6F53871BAE34C25D5FC7B521 /* Frame.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8502F9212C2070E409202E0 /* Frame.swift */; };
+		795DD8ABEC853A80F4CA38C6 /* LidarGaitApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9687D854463F15A34E8DDDB /* LidarGaitApp.swift */; };
+		85C832078E757136C1E2DB74 /* SessionDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2C1A1A2233BDEAD4AC6C0AF /* SessionDetailView.swift */; };
+		96EDA0CE07FB30BD5416F33D /* ARSessionCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = F39874200B8F406005F240D1 /* ARSessionCoordinator.swift */; };
+		B3C26621B1A96D2D31400B2B /* RecordView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAC88BCC1DEC05ABFAC9B468 /* RecordView.swift */; };
+		BF07EC63552AFFBAA2986FFF /* Session.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DE5A4574A7E634E15DA5532 /* Session.swift */; };
+		C20B630AF3EC5CAC34B98389 /* Detrender.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E1F67DF0672DBBC7A41DB82 /* Detrender.swift */; };
+		E797BB86E1CA06130B1BEC11 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B43CACB8AE66C1B45F1D080 /* ContentView.swift */; };
+		F24D634267D060C4B31323A6 /* Joint.swift in Sources */ = {isa = PBXBuildFile; fileRef = A274095EB46B4CEC6C82CAFB /* Joint.swift */; };
+		FC6E3CDCD7A816DCA3DB3339 /* PoseExtractor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0618E4E4B686AFDC290964D1 /* PoseExtractor.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		0618E4E4B686AFDC290964D1 /* PoseExtractor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PoseExtractor.swift; sourceTree = "<group>"; };
+		1CF79720E9F1EB67B44F82D3 /* FrameWriter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FrameWriter.swift; sourceTree = "<group>"; };
+		28B1753850435DE7E0AF755F /* SkeletonPlaybackView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SkeletonPlaybackView.swift; sourceTree = "<group>"; };
+		2E1F67DF0672DBBC7A41DB82 /* Detrender.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Detrender.swift; sourceTree = "<group>"; };
+		522574F43FD09ED0EF7355FE /* AngleCalculator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AngleCalculator.swift; sourceTree = "<group>"; };
+		56EFB7157ED348AF9B6950F8 /* SessionListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionListView.swift; sourceTree = "<group>"; };
+		7DE5A4574A7E634E15DA5532 /* Session.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Session.swift; sourceTree = "<group>"; };
+		8B43CACB8AE66C1B45F1D080 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		A274095EB46B4CEC6C82CAFB /* Joint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Joint.swift; sourceTree = "<group>"; };
+		B8502F9212C2070E409202E0 /* Frame.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Frame.swift; sourceTree = "<group>"; };
+		C9687D854463F15A34E8DDDB /* LidarGaitApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LidarGaitApp.swift; sourceTree = "<group>"; };
+		D2C1A1A2233BDEAD4AC6C0AF /* SessionDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionDetailView.swift; sourceTree = "<group>"; };
+		EAC88BCC1DEC05ABFAC9B468 /* RecordView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordView.swift; sourceTree = "<group>"; };
+		F39874200B8F406005F240D1 /* ARSessionCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ARSessionCoordinator.swift; sourceTree = "<group>"; };
+		F42960DFEAFFFF9A6F8DE51F /* LidarGait.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = LidarGait.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		93E3E56F51AAE3083641C384 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		015164DEE173C6B37E8AB4D9 /* LidarGait */ = {
+			isa = PBXGroup;
+			children = (
+				C9687D854463F15A34E8DDDB /* LidarGaitApp.swift */,
+				8B43CACB8AE66C1B45F1D080 /* ContentView.swift */,
+				F4812B69EE61BEC01C2E6A00 /* Record */,
+				EB195E7C62512DFEFADF7786 /* Sessions */,
+				4BB4498F4EB77585D31C994B /* Model */,
+			);
+			path = LidarGait;
+			sourceTree = "<group>";
+		};
+		4BB4498F4EB77585D31C994B /* Model */ = {
+			isa = PBXGroup;
+			children = (
+				A274095EB46B4CEC6C82CAFB /* Joint.swift */,
+				B8502F9212C2070E409202E0 /* Frame.swift */,
+				7DE5A4574A7E634E15DA5532 /* Session.swift */,
+			);
+			path = Model;
+			sourceTree = "<group>";
+		};
+		AD01CFF1A5E7798FE1AE48D1 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				F42960DFEAFFFF9A6F8DE51F /* LidarGait.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		DD01231AD632C3304CE8834C = {
+			isa = PBXGroup;
+			children = (
+				015164DEE173C6B37E8AB4D9 /* LidarGait */,
+				AD01CFF1A5E7798FE1AE48D1 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		EB195E7C62512DFEFADF7786 /* Sessions */ = {
+			isa = PBXGroup;
+			children = (
+				56EFB7157ED348AF9B6950F8 /* SessionListView.swift */,
+				D2C1A1A2233BDEAD4AC6C0AF /* SessionDetailView.swift */,
+				522574F43FD09ED0EF7355FE /* AngleCalculator.swift */,
+				2E1F67DF0672DBBC7A41DB82 /* Detrender.swift */,
+				28B1753850435DE7E0AF755F /* SkeletonPlaybackView.swift */,
+			);
+			path = Sessions;
+			sourceTree = "<group>";
+		};
+		F4812B69EE61BEC01C2E6A00 /* Record */ = {
+			isa = PBXGroup;
+			children = (
+				F39874200B8F406005F240D1 /* ARSessionCoordinator.swift */,
+				EAC88BCC1DEC05ABFAC9B468 /* RecordView.swift */,
+				0618E4E4B686AFDC290964D1 /* PoseExtractor.swift */,
+				1CF79720E9F1EB67B44F82D3 /* FrameWriter.swift */,
+			);
+			path = Record;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		23004240CC824421F8674F90 /* LidarGait */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 068F0F9FC5F010AE626188BF /* Build configuration list for PBXNativeTarget "LidarGait" */;
+			buildPhases = (
+				FAC61A08EEB98C60511DAEF7 /* Sources */,
+				93E3E56F51AAE3083641C384 /* Frameworks */,
+				B6642D0A75B26777389DF4D9 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = LidarGait;
+			productName = LidarGait;
+			productReference = F42960DFEAFFFF9A6F8DE51F /* LidarGait.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		FC489E91BCCC43700F81DC61 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1620;
+				LastUpgradeCheck = 1620;
+				TargetAttributes = {
+					23004240CC824421F8674F90 = {
+						CreatedOnToolsVersion = 16.2;
+					};
+				};
+			};
+			buildConfigurationList = BCDC9132BD109389023AC152 /* Build configuration list for PBXProject "LidarGait" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = DD01231AD632C3304CE8834C;
+			productRefGroup = AD01CFF1A5E7798FE1AE48D1 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				23004240CC824421F8674F90 /* LidarGait */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		B6642D0A75B26777389DF4D9 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		FAC61A08EEB98C60511DAEF7 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				795DD8ABEC853A80F4CA38C6 /* LidarGaitApp.swift in Sources */,
+				E797BB86E1CA06130B1BEC11 /* ContentView.swift in Sources */,
+				96EDA0CE07FB30BD5416F33D /* ARSessionCoordinator.swift in Sources */,
+				B3C26621B1A96D2D31400B2B /* RecordView.swift in Sources */,
+				FC6E3CDCD7A816DCA3DB3339 /* PoseExtractor.swift in Sources */,
+				172ED21CC2AD57B5E52FCB1C /* FrameWriter.swift in Sources */,
+				2E110382B455ADA07C87E82B /* SessionListView.swift in Sources */,
+				85C832078E757136C1E2DB74 /* SessionDetailView.swift in Sources */,
+				45F718B74E4F3C863CA3097B /* AngleCalculator.swift in Sources */,
+				C20B630AF3EC5CAC34B98389 /* Detrender.swift in Sources */,
+				1D7B971144DCBD84A4AAE5A8 /* SkeletonPlaybackView.swift in Sources */,
+				F24D634267D060C4B31323A6 /* Joint.swift in Sources */,
+				6F53871BAE34C25D5FC7B521 /* Frame.swift in Sources */,
+				BF07EC63552AFFBAA2986FFF /* Session.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		86A07F37E083012A28A7F37F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 7LFSZHRR38;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSCameraUsageDescription = "LidarGait uses the camera and LiDAR sensor to record gait for movement analysis.";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UIRequiresFullScreen = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.awparrot29.LidarGait;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		8C0ABB0CE13C7EF54DE4F5D7 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 7LFSZHRR38;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSCameraUsageDescription = "LidarGait uses the camera and LiDAR sensor to record gait for movement analysis.";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UIRequiresFullScreen = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.awparrot29.LidarGait;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		C12C85438D04C513770965EB /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_NO_COMMON_BLOCKS = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		CCA1E203E10E557E639AF494 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		068F0F9FC5F010AE626188BF /* Build configuration list for PBXNativeTarget "LidarGait" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				8C0ABB0CE13C7EF54DE4F5D7 /* Debug */,
+				86A07F37E083012A28A7F37F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		BCDC9132BD109389023AC152 /* Build configuration list for PBXProject "LidarGait" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				CCA1E203E10E557E639AF494 /* Debug */,
+				C12C85438D04C513770965EB /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = FC489E91BCCC43700F81DC61 /* Project object */;
+}
