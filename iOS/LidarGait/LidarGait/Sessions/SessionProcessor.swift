@@ -37,6 +37,30 @@ final class SessionProcessor {
     private(set) var rejectedFrameCount = 0
     /// Which depth rotation was measured for the session, and how well it fit.
     private(set) var geometryOutcome: GeometryResolver.Outcome?
+    private(set) var resolvedFrameCount = 0
+
+    /// Rejection reasons by kind, most common first. Persisted with the
+    /// session so an empty recording explains itself instead of just looking
+    /// broken.
+    var rejectionSummary: [String: Int] {
+        var counts: [String: Int] = [:]
+        for entry in rejections {
+            let kind: String
+            switch entry.reason {
+            case .lowConfidence:        kind = "low confidence"
+            case .tooFar:               kind = "beyond subject range"
+            case .tooClose:             kind = "too close"
+            case .notHumanSized:        kind = "not human-sized"
+            case .implausibleShoulders: kind = "implausible shoulders"
+            case .bodyTooDeep:          kind = "body too deep"
+            case .teleported:           kind = "jumped position"
+            case .tooFewJoints:         kind = "too few joints"
+            case .background:           kind = "background"
+            }
+            counts[kind, default: 0] += 1
+        }
+        return counts
+    }
 
     /// Samples the front of the recording and tries every rotation. Capped:
     /// the answer is a property of how the phone was held, so a couple of
@@ -111,6 +135,7 @@ final class SessionProcessor {
         var lastGood: [Joint: SIMD3<Float>] = [:]
         var previousCentre: SIMD3<Float>?
         var rejected = 0
+        var resolvedFrames = 0
 
         for i in 0..<observations.count {
             let frame = try depths.frame(at: i)
@@ -140,6 +165,7 @@ final class SessionProcessor {
                     candidate = [:]
                 } else {
                     previousCentre = validator.centre(of: candidate)
+                    resolvedFrames += 1
                 }
             }
 
@@ -154,6 +180,7 @@ final class SessionProcessor {
         }
 
         rejectedFrameCount = rejected
+        resolvedFrameCount = resolvedFrames
         let frameCount = observations.count
 
         // 3. Angles and detrended z.
@@ -170,6 +197,7 @@ final class SessionProcessor {
         // 4. Write CSVs.
         try writeCSVs(session: session, positions: positions, angles: angles,
                       visionPositions: visionPositions)
+        try writeLandmarks2D(session: session, observations: observations)
 
         // The raw capture buffers have served their purpose; the PNGs remain
         // as the archive.
@@ -263,6 +291,29 @@ final class SessionProcessor {
         }
         try visionRows.joined(separator: "\n")
             .write(to: session.url.appendingPathComponent("vision_joints.csv"),
+                   atomically: true, encoding: .utf8)
+    }
+
+    /// Vision's normalized 2D landmarks, exactly as returned, before any
+    /// geometry is applied.
+    ///
+    /// Small, and the one thing that was missing when the "nothing was
+    /// captured" recording had to be diagnosed: without it the 2D points had
+    /// to be reverse-engineered out of the fused coordinates, which only
+    /// worked for the frames that had already succeeded. With it, every
+    /// candidate rotation can be re-tested offline against any recording.
+    private func writeLandmarks2D(session: Session,
+                                  observations: [PoseExtractor.Observation?]) throws {
+        var rows = ["frame,joint,nx,ny,confidence"]
+        for (i, observation) in observations.enumerated() {
+            guard let observation else { continue }
+            for (joint, point) in observation.imagePoints {
+                rows.append(String(format: "%d,%@,%.6f,%.6f,%.4f",
+                                   i, joint.csvName, point.x, point.y, observation.confidence))
+            }
+        }
+        try rows.joined(separator: "\n")
+            .write(to: session.url.appendingPathComponent("landmarks2d.csv"),
                    atomically: true, encoding: .utf8)
     }
 

@@ -1,6 +1,7 @@
 import SwiftUI
 import Charts
 import UniformTypeIdentifiers
+import AVKit
 
 /// One session: the stick figure, the angle and detrended-depth charts, and
 /// a share button that hands over the whole bundle.
@@ -22,17 +23,23 @@ struct SessionDetailView: View {
         Group {
             if let series {
                 TabView {
+                    VideoTab(session: session)
+                        .tabItem { Label("Video", systemImage: "play.rectangle") }
                     SkeletonPlaybackView(session: session, series: series)
                         .tabItem { Label("Stick figure", systemImage: "figure.walk") }
                     chartsTab(series)
                         .tabItem { Label("Charts", systemImage: "chart.xyaxis.line") }
                 }
             } else if loadFailed {
-                ContentUnavailableView(
-                    "No analysis data",
-                    systemImage: "doc.questionmark",
-                    description: Text("This recording has no data/ folder. It was probably interrupted before the joint pass finished.")
-                )
+                // The video is still worth showing: when the joint pass comes
+                // out empty the recording itself is usually fine, and seeing
+                // it is how you tell a framing problem from a code problem.
+                TabView {
+                    VideoTab(session: session)
+                        .tabItem { Label("Video", systemImage: "play.rectangle") }
+                    DiagnosticsView(session: session)
+                        .tabItem { Label("Diagnosis", systemImage: "stethoscope") }
+                }
             } else {
                 ProgressView("Loading…")
             }
@@ -156,6 +163,9 @@ struct SessionDetailView: View {
     private func chartsTab(_ series: GaitSeries) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
+                if session.isEmpty {
+                    DiagnosticsBanner(session: session)
+                }
                 Text("Joint angles")
                     .font(.headline)
                 ForEach(AngleJoint.all) { spec in
@@ -227,4 +237,92 @@ struct ShareSheet: UIViewControllerRepresentable {
 /// conformance on a Foundation type.
 extension URL: @retroactive Identifiable {
     public var id: String { absoluteString }
+}
+
+/// Plays the recorded walk back. The bundle's rgb.mp4 is the raw capture, so
+/// this is also the ground truth to check the stick figure against.
+@available(iOS 17.0, *)
+struct VideoTab: View {
+    let session: Session
+    @State private var player: AVPlayer?
+
+    var body: some View {
+        Group {
+            if FileManager.default.fileExists(atPath: session.rgbURL.path) {
+                VideoPlayer(player: player)
+                    .onAppear {
+                        // Built here rather than in an initializer: a
+                        // SwiftUI View is recreated constantly, and a new
+                        // AVPlayer per rebuild restarts playback.
+                        if player == nil { player = AVPlayer(url: session.rgbURL) }
+                    }
+                    .onDisappear { player?.pause() }
+            } else {
+                ContentUnavailableView("No video", systemImage: "film",
+                                       description: Text("rgb.mp4 is missing from this session."))
+            }
+        }
+    }
+}
+
+/// Why a recording produced no joints, read straight out of its manifest.
+@available(iOS 17.0, *)
+struct DiagnosticsView: View {
+    let session: Session
+
+    var body: some View {
+        Form { DiagnosticsBanner(session: session) }
+    }
+}
+
+@available(iOS 17.0, *)
+struct DiagnosticsBanner: View {
+    let session: Session
+    @State private var manifest: SessionManifest?
+
+    var body: some View {
+        Section {
+            if let m = manifest {
+                LabeledContent("Frames recorded") { Text("\(m.frameCount)") }
+                LabeledContent("Capture rate") { Text(String(format: "%.1f fps", m.frameRate)) }
+                LabeledContent("Dropped by encoder") { Text("\(m.droppedFrames)") }
+                LabeledContent("Frames tracked") {
+                    Text("\(m.resolvedFrames)")
+                        .foregroundStyle(m.resolvedFrames == 0 ? .red : .primary)
+                }
+                LabeledContent("Depth alignment") {
+                    Text(m.depthMappingUsedFallback
+                         ? "fallback (\(m.depthMapping.rawValue))"
+                         : m.depthMapping.rawValue)
+                        .foregroundStyle(m.depthMappingUsedFallback ? .orange : .primary)
+                }
+                LabeledContent("Alignment fit") {
+                    Text(String(format: "%.0f%% plausible", m.depthMappingPlausibility * 100))
+                }
+
+                if !m.rejectionSummary.isEmpty {
+                    ForEach(m.rejectionSummary.sorted { $0.value > $1.value }, id: \.key) { kind, count in
+                        LabeledContent(kind.capitalized) { Text("\(count) frames") }
+                            .font(.caption)
+                    }
+                }
+            } else {
+                Text("No manifest for this recording.")
+            }
+        } header: {
+            Text(session.isEmpty ? "Nothing was tracked" : "Recording diagnostics")
+        } footer: {
+            Text(footerText)
+        }
+        .task { manifest = SessionStore.manifest(at: session.url) }
+    }
+
+    private var footerText: String {
+        guard let m = manifest else { return "" }
+        if m.resolvedFrames > 0 { return "" }
+        if m.depthMappingUsedFallback {
+            return "The depth alignment step couldn't find a rotation that produced a human-sized subject, so nothing passed the plausibility checks. The raw capture is intact — the video and depth maps are still here, so this recording can be re-run once the alignment is fixed."
+        }
+        return "Every frame was rejected. The most common reason is listed above; check the subject range setting and that the walk stayed within it."
+    }
 }

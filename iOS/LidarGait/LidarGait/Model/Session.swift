@@ -25,8 +25,12 @@ struct Session: Identifiable, Hashable {
     var frameRate: Double
     /// Nil until post-hoc processing has run; set when data/ is populated.
     var processedAt: Date?
+    /// Frames that produced an accepted skeleton.
+    var resolvedFrames: Int = 0
 
     var isProcessed: Bool { processedAt != nil }
+    /// Processed, but nothing survived — the recording exists and is empty.
+    var isEmpty: Bool { isProcessed && resolvedFrames == 0 }
 
     var rgbURL: URL { url.appendingPathComponent("rgb.mp4") }
     var depthDir: URL { url.appendingPathComponent("depth") }
@@ -83,6 +87,17 @@ struct SessionManifest: Codable {
     /// How well the chosen mapping agreed with Vision's own depth estimate.
     /// Low values mean the geometry is not trustworthy for this recording.
     var depthMappingCorrelation: Float = 0
+    /// Fraction of sampled frames the chosen mapping made human-sized.
+    var depthMappingPlausibility: Float = 0
+    /// True when no candidate cleared the floor and the portrait default was
+    /// used. The joint data should be treated as suspect.
+    var depthMappingUsedFallback: Bool = false
+    /// Frames that produced a real, accepted skeleton. Zero means the
+    /// recording is empty however healthy the video looks.
+    var resolvedFrames: Int = 0
+    /// Why frames were thrown out, most common first — the first thing to
+    /// look at when a recording comes out empty.
+    var rejectionSummary: [String: Int] = [:]
     /// Frames ARKit delivered that the encoder wasn't ready for. Recorded so
     /// a low capture rate can be attributed rather than guessed at.
     var droppedFrames: Int = 0

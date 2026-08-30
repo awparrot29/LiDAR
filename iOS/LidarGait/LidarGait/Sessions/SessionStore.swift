@@ -53,7 +53,8 @@ final class SessionStore: ObservableObject {
                        duration: manifest.duration,
                        frameCount: manifest.frameCount,
                        frameRate: manifest.frameRate,
-                       processedAt: manifest.processedAt)
+                       processedAt: manifest.processedAt,
+                       resolvedFrames: manifest.resolvedFrames)
     }
 
     nonisolated static func manifest(at url: URL) -> SessionManifest? {

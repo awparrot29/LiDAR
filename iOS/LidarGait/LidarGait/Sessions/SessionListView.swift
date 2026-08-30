@@ -41,8 +41,12 @@ struct SessionListView: View {
             HStack(spacing: 10) {
                 Label(String(format: "%.1fs", session.duration), systemImage: "clock")
                 Label("\(session.frameCount)", systemImage: "square.stack.3d.down.right")
-                if session.isProcessed {
-                    Label("CSVs", systemImage: "checkmark.seal.fill").foregroundStyle(.green)
+                if session.isEmpty {
+                    Label("no joints", systemImage: "exclamationmark.octagon.fill")
+                        .foregroundStyle(.red)
+                } else if session.isProcessed {
+                    Label("\(session.resolvedFrames) tracked", systemImage: "checkmark.seal.fill")
+                        .foregroundStyle(.green)
                 } else {
                     Label("unprocessed", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
                 }

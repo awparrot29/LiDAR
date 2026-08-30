@@ -268,12 +268,19 @@ struct RecordView: View {
             }
             var updated = manifest
             updated.processedAt = Date()
+            updated.resolvedFrames = processor.resolvedFrameCount
+            updated.rejectionSummary = processor.rejectionSummary
             if let outcome = processor.geometryOutcome {
                 updated.depthMapping = outcome.mapping
                 updated.depthMappingCorrelation = outcome.correlation
-                // Reuse the answer for the live overlay from here on.
-                depthMappingRaw = outcome.mapping.rawValue
-                coordinator.depthMapping = outcome.mapping
+                updated.depthMappingPlausibility = outcome.plausibility
+                updated.depthMappingUsedFallback = outcome.usedFallback
+                // Only adopt a measurement we actually believe for the live
+                // overlay; a fallback guess shouldn't become sticky.
+                if outcome.isConfident {
+                    depthMappingRaw = outcome.mapping.rawValue
+                    coordinator.depthMapping = outcome.mapping
+                }
             }
             try SessionStore.write(updated, to: session.url)
         } catch {

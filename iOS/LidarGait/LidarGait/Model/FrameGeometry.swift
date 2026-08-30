@@ -164,53 +164,143 @@ struct FrameGeometry {
     }
 }
 
-/// Works out which rotation actually lines the depth buffer up with Vision's
-/// landmarks, by trying all four and keeping the one that agrees best with
-/// Vision's own depth estimate.
+/// Works out which rotation lines the depth buffer up with Vision's
+/// landmarks, by trying every candidate and keeping the one that produces a
+/// physically plausible human.
 ///
-/// Vision's `cameraRelativePosition` is not metrically trustworthy without
-/// LiDAR — it assumes a 1.8 m subject — but it tracks *relative* distance
-/// well, and that is all a correlation needs. The correct mapping shows a
-/// strong correlation; the wrong ones look like noise. On the recording that
-/// exposed this bug the wrong mapping scored 0.12.
+/// **Scored primarily on anthropometry, not correlation.** The first version
+/// scored only on correlation with Vision's own depth estimate. On synthetic
+/// data that separated the candidates perfectly (r=0.998); on real recordings
+/// it collapsed to 0.19-0.35 for every candidate, and with nothing to stop it
+/// the resolver picked `identity` on a 0.19 score. `identity` is badly wrong
+/// for a portrait recording — measured torso 1.16 m against a real 0.67 —
+/// so every joint sampled depth from the wrong pixel, the validator threw out
+/// all 902 frames, and the recording came out completely empty with no
+/// warning. Torso length separates the candidates cleanly where correlation
+/// does not, and more importantly it has an absolute floor: a candidate that
+/// implies a two-metre torso is wrong no matter how it scores relative to the
+/// others.
 enum GeometryResolver {
+
+    /// The portrait default. The iPhone build is orientation-locked, so the
+    /// correct rotation is a property of ARKit and Vision rather than of any
+    /// one recording, and this is the one that measured best on real data
+    /// (15/15 plausible frames, torso 0.67 m).
+    ///
+    /// **This is the default, not merely a fallback.** Plausibility turned out
+    /// to filter well but discriminate poorly: on real recordings three of the
+    /// four rotations all produced human-sized torsos and only `identity` was
+    /// clearly excluded. Letting the resolver choose freely between near-ties
+    /// is what allowed one recording to pick `identity` on a 0.19 score and
+    /// come out completely empty, and what made two recordings minutes apart
+    /// disagree. So the default stands unless a candidate beats it by a clear
+    /// margin — the resolver has a veto, not a free hand.
+    static let fallback: DepthMapping = .rotate90CW
+
+    /// How much more plausible a candidate must be to displace the default.
+    static let displacementMargin: Float = 0.2
 
     struct Outcome {
         var mapping: DepthMapping
+        /// Fraction of sampled frames whose torso came out human-sized.
+        var plausibility: Float
+        var medianTorso: Float
         var correlation: Float
         var samples: Int
-        /// Below this the answer isn't trustworthy and the caller should say so
-        /// rather than quietly proceeding.
-        var isConfident: Bool { correlation > 0.5 && samples >= 40 }
+        var usedFallback: Bool
+
+        var isConfident: Bool { plausibility >= 0.7 && samples >= 20 && !usedFallback }
+
+        var summary: String {
+            usedFallback
+                ? String(format: "no candidate fit (best %.0f%%); fell back to %@",
+                         plausibility * 100, GeometryResolver.fallback.rawValue)
+                : String(format: "%@ — %.0f%% plausible, torso %.2f m",
+                         mapping.rawValue, plausibility * 100, medianTorso)
+        }
     }
 
-    /// - Parameter trials: (landmark, Vision's z, depth frame) triples.
+    /// Human shoulder-centre to hip-centre. Wide on purpose: this is here to
+    /// exclude a 1.2 m "torso", not to police body shape.
+    static let torsoRange: ClosedRange<Float> = 0.25...0.95
+
     static func resolve(trials: [(points: [Joint: CGPoint], visionZ: [Joint: Float], depth: [UInt16], confidence: [UInt8]?)],
                         base: FrameGeometry) -> Outcome {
-        var best = Outcome(mapping: base.mapping, correlation: -2, samples: 0)
+        var scored: [Outcome] = []
 
         for candidate in DepthMapping.allCases {
             let geometry = base.with(mapping: candidate)
-            var xs: [Float] = []
-            var ys: [Float] = []
+            var torsos: [Float] = []
+            var visionZs: [Float] = []
+            var measured: [Float] = []
 
             for trial in trials {
+                var positions: [Joint: SIMD3<Float>] = [:]
                 for (joint, point) in trial.points {
-                    guard let visionZ = trial.visionZ[joint], visionZ.isFinite, visionZ != 0,
-                          let measured = geometry.depth(at: point, in: trial.depth,
-                                                        confidence: trial.confidence)
-                    else { continue }
-                    xs.append(abs(visionZ))
-                    ys.append(measured)
+                    guard let z = geometry.depth(at: point, in: trial.depth,
+                                                 confidence: trial.confidence) else { continue }
+                    let (px, py) = geometry.pixel(for: point)
+                    positions[joint] = SIMD3<Float>((Float(px) - geometry.cx) * z / geometry.fx,
+                                                    (Float(py) - geometry.cy) * z / geometry.fy,
+                                                    z)
+                    if let vz = trial.visionZ[joint], vz.isFinite, vz != 0 {
+                        visionZs.append(abs(vz))
+                        measured.append(z)
+                    }
                 }
+
+                guard let ls = positions[.leftShoulder], let rs = positions[.rightShoulder],
+                      let lh = positions[.leftHip], let rh = positions[.rightHip] else { continue }
+                torsos.append(simd_length((ls + rs) / 2 - (lh + rh) / 2))
             }
 
-            let r = correlation(xs, ys)
-            if r > best.correlation {
-                best = Outcome(mapping: candidate, correlation: r, samples: xs.count)
-            }
+            guard !torsos.isEmpty else { continue }
+            let plausible = Float(torsos.filter { torsoRange.contains($0) }.count) / Float(torsos.count)
+            let sorted = torsos.sorted()
+            let outcome = Outcome(mapping: candidate,
+                                  plausibility: plausible,
+                                  medianTorso: sorted[sorted.count / 2],
+                                  correlation: correlation(visionZs, measured),
+                                  samples: torsos.count,
+                                  usedFallback: false)
+
+            scored.append(outcome)
         }
-        return best
+
+        guard !scored.isEmpty else {
+            return Outcome(mapping: fallback, plausibility: 0, medianTorso: .nan,
+                           correlation: -2, samples: 0, usedFallback: true)
+        }
+
+        let defaultOutcome = scored.first { $0.mapping == fallback }
+        let challenger = scored.max { a, b in
+            a.plausibility == b.plausibility ? a.correlation < b.correlation
+                                             : a.plausibility < b.plausibility
+        }
+
+        // The default holds unless something is clearly better. Two ways it
+        // can lose: it is itself implausible, or a challenger beats it by more
+        // than the margin.
+        if let d = defaultOutcome, d.plausibility >= 0.5, d.samples >= 20 {
+            if let c = challenger, c.mapping != fallback,
+               c.plausibility > d.plausibility + displacementMargin {
+                return c
+            }
+            return d
+        }
+
+        if let c = challenger, c.plausibility >= 0.7, c.samples >= 20 {
+            return c
+        }
+
+        // Nothing is trustworthy. Use the default and say so loudly rather
+        // than silently emitting an empty recording.
+        return Outcome(mapping: fallback,
+                       plausibility: defaultOutcome?.plausibility ?? challenger?.plausibility ?? 0,
+                       medianTorso: defaultOutcome?.medianTorso ?? .nan,
+                       correlation: defaultOutcome?.correlation ?? -2,
+                       samples: defaultOutcome?.samples ?? 0,
+                       usedFallback: true)
     }
 
     static func correlation(_ a: [Float], _ b: [Float]) -> Float {
