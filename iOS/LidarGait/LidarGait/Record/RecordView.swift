@@ -12,6 +12,7 @@ struct RecordView: View {
     @State private var showCalibration = false
     @AppStorage("depthScale") private var depthScale: Double = 1.0
     @AppStorage("maxSubjectDistance") private var maxSubjectDistance: Double = 6.0
+    @AppStorage("depthMapping") private var depthMappingRaw: String = DepthMapping.rotate90CW.rawValue
 
     enum ProcessingState: Equatable {
         case idle
@@ -61,6 +62,7 @@ struct RecordView: View {
         .onAppear {
             coordinator.depthScale = Float(depthScale)
             coordinator.maxSubjectDistance = Float(maxSubjectDistance)
+            coordinator.depthMapping = DepthMapping(rawValue: depthMappingRaw) ?? .rotate90CW
             coordinator.start()
         }
         .onDisappear { coordinator.stop() }
@@ -255,6 +257,8 @@ struct RecordView: View {
                     switch progress {
                     case .pose(let frame, let total):
                         processing = .running("Detecting joints  \(frame)/\(total)")
+                    case .resolvingGeometry:
+                        processing = .running("Aligning depth…")
                     case .writing:
                         processing = .running("Writing CSVs…")
                     case .done:
@@ -264,6 +268,13 @@ struct RecordView: View {
             }
             var updated = manifest
             updated.processedAt = Date()
+            if let outcome = processor.geometryOutcome {
+                updated.depthMapping = outcome.mapping
+                updated.depthMappingCorrelation = outcome.correlation
+                // Reuse the answer for the live overlay from here on.
+                depthMappingRaw = outcome.mapping.rawValue
+                coordinator.depthMapping = outcome.mapping
+            }
             try SessionStore.write(updated, to: session.url)
         } catch {
             processing = .failed(error.localizedDescription)

@@ -1,5 +1,6 @@
 import SwiftUI
 import Charts
+import UniformTypeIdentifiers
 
 /// One session: the stick figure, the angle and detrended-depth charts, and
 /// a share button that hands over the whole bundle.
@@ -7,9 +8,15 @@ import Charts
 struct SessionDetailView: View {
     let session: Session
 
+    @EnvironmentObject private var store: SessionStore
+    @Environment(\.dismiss) private var dismiss
+
     @State private var series: GaitSeries?
     @State private var loadFailed = false
     @State private var showShare = false
+    @State private var showDeleteConfirmation = false
+    @State private var exportURL: URL?
+    @State private var exportFailed: String?
 
     var body: some View {
         Group {
@@ -34,15 +41,51 @@ struct SessionDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    showShare = true
+                Menu {
+                    Button {
+                        exportCSVs()
+                    } label: {
+                        Label("Download CSVs", systemImage: "tablecells")
+                    }
+                    .disabled(!session.isProcessed)
+
+                    Button {
+                        showShare = true
+                    } label: {
+                        Label("Share whole session", systemImage: "shippingbox")
+                    }
+
+                    Divider()
+
+                    Button(role: .destructive) {
+                        showDeleteConfirmation = true
+                    } label: {
+                        Label("Delete recording", systemImage: "trash")
+                    }
                 } label: {
-                    Image(systemName: "square.and.arrow.up")
+                    Image(systemName: "ellipsis.circle")
                 }
             }
         }
         .sheet(isPresented: $showShare) {
             ShareSheet(items: [session.url])
+        }
+        .sheet(item: $exportURL) { url in
+            ShareSheet(items: [url])
+        }
+        .alert("Delete this recording?", isPresented: $showDeleteConfirmation) {
+            Button("Delete", role: .destructive) {
+                store.delete(session)
+                dismiss()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The video, depth maps and CSVs are all removed. This can't be undone.")
+        }
+        .alert("Export failed", isPresented: .constant(exportFailed != nil)) {
+            Button("OK") { exportFailed = nil }
+        } message: {
+            Text(exportFailed ?? "")
         }
         .task {
             let loaded = GaitSeries.load(session: session, frameRate: session.frameRate)
@@ -51,6 +94,63 @@ struct SessionDetailView: View {
                 loadFailed = loaded == nil
             }
         }
+    }
+
+    /// Bundles just the 18 analysis CSVs, which is what anyone actually wants
+    /// to open in a spreadsheet or a notebook. Sharing the whole session
+    /// hands over 30 MB of video and thousands of depth PNGs alongside them.
+    private func exportCSVs() {
+        do {
+            let fm = FileManager.default
+            let staging = fm.temporaryDirectory
+                .appendingPathComponent("LidarGait-\(session.id)-csv", isDirectory: true)
+            try? fm.removeItem(at: staging)
+            try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+
+            let files = try fm.contentsOfDirectory(at: session.dataDir, includingPropertiesForKeys: nil)
+                .filter { $0.pathExtension.lowercased() == "csv" }
+            guard !files.isEmpty else {
+                exportFailed = "This recording has no CSVs yet."
+                return
+            }
+            for file in files {
+                try fm.copyItem(at: file, to: staging.appendingPathComponent(file.lastPathComponent))
+            }
+            // joints.csv is the long-format version of the same numbers, handy
+            // for pandas; ship it alongside rather than making people pick.
+            for extra in [session.jointsURL,
+                          session.url.appendingPathComponent("vision_joints.csv")]
+            where fm.fileExists(atPath: extra.path) {
+                try fm.copyItem(at: extra, to: staging.appendingPathComponent(extra.lastPathComponent))
+            }
+
+            var archive = fm.temporaryDirectory
+                .appendingPathComponent("LidarGait-\(session.id)-csv.zip")
+            try? fm.removeItem(at: archive)
+            try zip(directory: staging, to: &archive)
+            exportURL = archive
+        } catch {
+            exportFailed = error.localizedDescription
+        }
+    }
+
+    /// Zips via NSFileCoordinator, which is the only zip Foundation exposes
+    /// on iOS without pulling in a dependency. It archives a directory into a
+    /// single file, which is exactly what is wanted here.
+    private func zip(directory: URL, to destination: inout URL) throws {
+        var coordinatorError: NSError?
+        var copyError: Error?
+        let target = destination
+
+        NSFileCoordinator().coordinate(readingItemAt: directory,
+                                       options: [.forUploading],
+                                       error: &coordinatorError) { zipped in
+            do { try FileManager.default.moveItem(at: zipped, to: target) }
+            catch { copyError = error }
+        }
+        if let coordinatorError { throw coordinatorError }
+        if let copyError { throw copyError }
+        destination = target
     }
 
     private func chartsTab(_ series: GaitSeries) -> some View {
@@ -120,4 +220,11 @@ struct ShareSheet: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
+/// `.sheet(item:)` needs Identifiable and URL isn't, by design — a URL is a
+/// value, not an entity. Scoped to this file rather than made a global
+/// conformance on a Foundation type.
+extension URL: @retroactive Identifiable {
+    public var id: String { absoluteString }
 }

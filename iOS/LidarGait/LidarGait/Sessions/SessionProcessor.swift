@@ -20,6 +20,7 @@ final class SessionProcessor {
 
     enum Progress {
         case pose(frame: Int, of: Int)
+        case resolvingGeometry
         case writing
         case done
     }
@@ -34,6 +35,33 @@ final class SessionProcessor {
     /// Surfaced after processing so a bad recording is diagnosable.
     private(set) var rejections: [(frame: Int, reason: PoseValidator.Rejection)] = []
     private(set) var rejectedFrameCount = 0
+    /// Which depth rotation was measured for the session, and how well it fit.
+    private(set) var geometryOutcome: GeometryResolver.Outcome?
+
+    /// Samples the front of the recording and tries every rotation. Capped:
+    /// the answer is a property of how the phone was held, so a couple of
+    /// seconds of frames settles it and a long walk needn't pay for more.
+    private func resolveGeometry(session: Session, manifest: SessionManifest,
+                                 observations: [PoseExtractor.Observation?],
+                                 base: FrameGeometry) throws -> GeometryResolver.Outcome {
+        let reader = try DepthReader(session: session, manifest: manifest)
+        var trials: [(points: [Joint: CGPoint], visionZ: [Joint: Float], depth: [UInt16], confidence: [UInt8]?)] = []
+
+        for i in 0..<observations.count {
+            guard let frame = try reader.frame(at: i) else { break }
+            guard trials.count < 60 else { break }
+            guard let observation = observations[i], !observation.imagePoints.isEmpty else { continue }
+
+            var visionZ: [Joint: Float] = [:]
+            for (joint, position) in observation.visionCameraRelative where position.z.isFinite {
+                visionZ[joint] = position.z
+            }
+            guard !visionZ.isEmpty else { continue }
+            trials.append((observation.imagePoints, visionZ, frame.depth, frame.confidence))
+        }
+
+        return GeometryResolver.resolve(trials: trials, base: base)
+    }
 
     /// Runs the whole pipeline for one session. Long-running; call from a
     /// background task.
@@ -41,7 +69,7 @@ final class SessionProcessor {
                  manifest: SessionManifest,
                  onProgress: @escaping (Progress) -> Void) async throws -> GaitSeries {
 
-        let geometry = FrameGeometry(manifest: manifest)
+        var geometry = FrameGeometry(manifest: manifest)
 
         // The empty-scene reference recorded just before this walk. Nil when
         // the user skipped that stage, in which case the size and distance
@@ -58,7 +86,16 @@ final class SessionProcessor {
                                                 frameCount: manifest.frameCount,
                                                 onProgress: onProgress)
 
-        // 2. Fuse each landmark with the depth measured for its frame.
+        // 2. Work out how the depth buffer actually lines up with Vision's
+        // landmarks. Measured, not assumed: the reasoned-out rotation was
+        // wrong and sampled depth from the wrong pixel entirely.
+        onProgress(.resolvingGeometry)
+        let outcome = try resolveGeometry(session: session, manifest: manifest,
+                                          observations: observations, base: geometry)
+        geometry = geometry.with(mapping: outcome.mapping)
+        geometryOutcome = outcome
+
+        // 3. Fuse each landmark with the depth measured for its frame.
         onProgress(.writing)
         let depths = try DepthReader(session: session, manifest: manifest)
         var positions: [Joint: [SIMD3<Float>]] = [:]
@@ -238,80 +275,6 @@ final class SessionProcessor {
     enum ProcessError: Error {
         case noVideoTrack
         case depthUnavailable
-    }
-}
-
-/// The frame the analysis works in, after standing a portrait recording up.
-///
-/// Mirrors sessiongeom.py exactly, including the axis swap the 90-degree
-/// rotation forces on the camera matrix. If these two ever disagree, the
-/// CSVs stop being comparable — which is the whole point of the bundle
-/// format.
-struct FrameGeometry {
-    let width: Int
-    let height: Int
-    let fx: Float
-    let fy: Float
-    let cx: Float
-    let cy: Float
-    let rotate: Bool
-    let depthWidth: Int
-    let depthHeight: Int
-
-    init(manifest: SessionManifest) {
-        self.init(fx: manifest.fx, fy: manifest.fy, cx: manifest.cx, cy: manifest.cy,
-                  rgbWidth: manifest.rgbWidth,
-                  depthWidth: manifest.depthWidth, depthHeight: manifest.depthHeight)
-    }
-
-    /// Intrinsics come in at native RGB scale; both axes shrink by the same
-    /// factor down to the depth resolution (1920->256 and 1440->192 are both
-    /// 1/7.5). Shared by the live overlay and the post-hoc pass so that what
-    /// the user sees on screen is measured the same way as what gets saved.
-    init(fx nfx: Float, fy nfy: Float, cx ncx: Float, cy ncy: Float,
-         rgbWidth: Int, depthWidth dw: Int, depthHeight dh: Int) {
-        let scale = Float(dw) / Float(rgbWidth)
-        let sfx = nfx * scale
-        let sfy = nfy * scale
-        let scx = ncx * scale
-        let scy = ncy * scale
-
-        depthWidth = dw
-        depthHeight = dh
-
-        // Portrait: ROTATE_90_CLOCKWISE maps (u, v) -> (H - 1 - v, u), so the
-        // axes swap and the principal point moves with them.
-        rotate = true
-        width = dh
-        height = dw
-        fx = sfy
-        fy = sfx
-        cx = Float(dh - 1) - scy
-        cy = scx
-    }
-
-    /// Unprojects a normalized upright-frame landmark to metres, given the
-    /// depth measured at that pixel. This is pipelandmark.py's
-    /// `x = (u - cx) * z / fx` in Swift.
-    func unproject(normalized point: CGPoint, depth z: Float) -> (SIMD3<Float>, Int, Int) {
-        let px = Int((Double(point.x) * Double(width)).rounded())
-        let py = Int((Double(point.y) * Double(height)).rounded())
-        let cxi = Swift.min(Swift.max(px, 0), width - 1)
-        let cyi = Swift.min(Swift.max(py, 0), height - 1)
-        return (SIMD3<Float>((Float(cxi) - cx) * z / fx,
-                             (Float(cyi) - cy) * z / fy,
-                             z), cxi, cyi)
-    }
-
-    /// Maps a pixel in the upright analysis frame back to the index it
-    /// occupies in the natively-landscape depth buffer.
-    func sourceIndex(x: Int, y: Int) -> Int {
-        guard rotate else { return y * depthWidth + x }
-        // Invert (u, v) -> (H - 1 - v, u): u = y', v = H - 1 - x'
-        let u = y
-        let v = depthHeight - 1 - x
-        return Swift.min(Swift.max(v, 0), depthHeight - 1) * depthWidth
-             + Swift.min(Swift.max(u, 0), depthWidth - 1)
     }
 }
 

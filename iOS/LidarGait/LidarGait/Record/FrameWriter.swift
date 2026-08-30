@@ -258,7 +258,8 @@ final class FrameWriter {
             processedAt: nil,
             depthScale: 1.0,
             hasBackground: config.background != nil,
-            backgroundFrameCount: config.background?.frameCount ?? 0
+            backgroundFrameCount: config.background?.frameCount ?? 0,
+            droppedFrames: droppedFrames
         )
     }
 

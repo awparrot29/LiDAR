@@ -75,4 +75,15 @@ struct SessionManifest: Codable {
     /// looking at from where it stood, so a large value here means background
     /// subtraction should be distrusted.
     var backgroundCameraDrift: Float = 0
+
+    /// Which rotation lines the depth buffer up with Vision's landmarks.
+    /// Measured per session by GeometryResolver rather than assumed — getting
+    /// this wrong samples depth from the wrong pixel and freezes the skeleton.
+    var depthMapping: DepthMapping = .rotate90CW
+    /// How well the chosen mapping agreed with Vision's own depth estimate.
+    /// Low values mean the geometry is not trustworthy for this recording.
+    var depthMappingCorrelation: Float = 0
+    /// Frames ARKit delivered that the encoder wasn't ready for. Recorded so
+    /// a low capture rate can be attributed rather than guessed at.
+    var droppedFrames: Int = 0
 }

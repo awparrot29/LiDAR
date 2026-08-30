@@ -17,7 +17,27 @@ struct SkeletonPlaybackView: View {
     @State private var frame: Double = 0
     @State private var isPlaying = false
     @State private var followSubject = true
+    @State private var viewAngle: ViewAngle = .threeQuarter
     @State private var scene = SkeletonScene()
+
+    /// The two camera angles the web app's skeleton movie rendered side by
+    /// side (skeleton3d.py: elev 12, azim -70, plus a +90 side panel). Same
+    /// numbers here so a session looks like what Alex is used to reading.
+    enum ViewAngle: String, CaseIterable, Identifiable {
+        case threeQuarter = "3/4"
+        case side = "Side"
+        case front = "Front"
+
+        var id: String { rawValue }
+        var elevation: Float { 12 * .pi / 180 }
+        var azimuth: Float {
+            switch self {
+            case .threeQuarter: return -70 * .pi / 180
+            case .side:         return  20 * .pi / 180   // -70 + 90
+            case .front:        return -90 * .pi / 180
+            }
+        }
+    }
 
     private var timer: Timer.TimerPublisher { Timer.publish(every: 1.0 / 30, on: .main, in: .common) }
     @State private var cancellable: Cancellable?
@@ -28,13 +48,21 @@ struct SkeletonPlaybackView: View {
                       pointOfView: scene.cameraNode,
                       options: [.allowsCameraControl, .autoenablesDefaultLighting])
                 .background(Color(white: 0.08))
+                .overlay(alignment: .topTrailing) {
+                    Text(viewAngle.rawValue + " view")
+                        .font(.caption2)
+                        .foregroundStyle(.white.opacity(0.7))
+                        .padding(6)
+                }
 
             controls
         }
         .onAppear {
             scene.build(series: series)
             scene.show(frame: 0, series: series, follow: followSubject)
+            scene.point(at: viewAngle)
         }
+        .onChange(of: viewAngle) { _, angle in scene.point(at: angle) }
         .onChange(of: frame) { _, new in
             scene.show(frame: Int(new), series: series, follow: followSubject)
         }
@@ -61,6 +89,11 @@ struct SkeletonPlaybackView: View {
                     .font(.caption.monospacedDigit())
                     .frame(width: 56, alignment: .trailing)
             }
+
+            Picker("View", selection: $viewAngle) {
+                ForEach(ViewAngle.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
 
             Toggle("Follow subject", isOn: $followSubject)
                 .font(.caption)
@@ -115,6 +148,19 @@ final class SkeletonScene {
         let floorNode = SCNNode(geometry: floor)
         floorNode.position = SCNVector3(0, -1.0, 0)
         scene.rootNode.addChildNode(floorNode)
+    }
+
+    /// Orbits the camera to a named angle. Dragging still works afterwards —
+    /// this sets a starting point rather than locking the view.
+    func point(at angle: SkeletonPlaybackView.ViewAngle) {
+        let radius: Float = 3.2
+        let e = angle.elevation, a = angle.azimuth
+        cameraNode.simdPosition = SIMD3<Float>(radius * cos(e) * cos(a),
+                                               radius * sin(e) + 0.2,
+                                               radius * cos(e) * sin(a))
+        cameraNode.simdLook(at: SIMD3<Float>(0, 0, 0),
+                            up: SIMD3<Float>(0, 1, 0),
+                            localFront: SIMD3<Float>(0, 0, -1))
     }
 
     func build(series: GaitSeries) {

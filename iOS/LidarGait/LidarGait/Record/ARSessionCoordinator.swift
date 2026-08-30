@@ -57,6 +57,11 @@ final class ARSessionCoordinator: NSObject, ObservableObject, ARSessionDelegate 
         didSet { poseTracker.validator.maxDistance = maxSubjectDistance }
     }
 
+    /// Rotation lining the depth buffer up with Vision's landmarks. Seeded
+    /// from whatever the last processed session measured, so the live overlay
+    /// benefits from the same answer the post-hoc pass worked out.
+    var depthMapping: DepthMapping = .rotate90CW
+
     private let delegateQueue = DispatchQueue(label: "com.awparrot29.LidarGait.arsession")
     private let poseTracker = LivePoseTracker()
 
@@ -256,7 +261,7 @@ final class ARSessionCoordinator: NSObject, ObservableObject, ARSessionDelegate 
         // preview runs through the same depth fusion and the same background
         // rejection as the post-hoc pass, so what the user sees on screen is
         // what will survive into the CSVs.
-        do {
+        if poseTracker.isDue(at: frame.timestamp) {
             copyDepthMillimetres(depthData.depthMap, into: &liveDepth)
             let geometry = FrameGeometry(fx: frame.camera.intrinsics[0][0],
                                          fy: frame.camera.intrinsics[1][1],
@@ -264,7 +269,8 @@ final class ARSessionCoordinator: NSObject, ObservableObject, ARSessionDelegate 
                                          cy: frame.camera.intrinsics[2][1],
                                          rgbWidth: CVPixelBufferGetWidth(frame.capturedImage),
                                          depthWidth: CVPixelBufferGetWidth(depthData.depthMap),
-                                         depthHeight: CVPixelBufferGetHeight(depthData.depthMap))
+                                         depthHeight: CVPixelBufferGetHeight(depthData.depthMap),
+                                         mapping: depthMapping)
 
             poseTracker.track(pixelBuffer: frame.capturedImage,
                               depth: liveDepth,
@@ -285,9 +291,13 @@ final class ARSessionCoordinator: NSObject, ObservableObject, ARSessionDelegate 
         guard frame.timestamp - lastHUDUpdate >= 0.1 else { return }
         lastHUDUpdate = frame.timestamp
 
+        // While recording, the frame budget belongs to the encoder. The
+        // colorized thumbnail allocates a full RGBA bitmap and is decoration.
         let stats = Self.depthStatistics(depthData.depthMap)
         let centre = Self.centreDepth(depthData.depthMap)
-        let thumbnail = Self.colorize(depthData.depthMap, min: stats.min, max: stats.max)
+        let thumbnail = isRecording
+            ? nil
+            : Self.colorize(depthData.depthMap, min: stats.min, max: stats.max)
 
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }

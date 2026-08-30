@@ -100,20 +100,12 @@ final class PoseExtractor {
                      depthScale: Float) -> [Joint: SIMD3<Float>] {
         var out: [Joint: SIMD3<Float>] = [:]
         for (joint, point) in imagePoints {
-            let px = Int((Double(point.x) * Double(geometry.width)).rounded())
-            let py = Int((Double(point.y) * Double(geometry.height)).rounded())
-            let cx = Swift.min(Swift.max(px, 0), geometry.width - 1)
-            let cy = Swift.min(Swift.max(py, 0), geometry.height - 1)
-            let index = geometry.sourceIndex(x: cx, y: cy)
-
-            guard index < depth.count else { continue }
-            if let confidence, index < confidence.count, confidence[index] == 0 { continue }
-            let mm = depth[index]
-            guard mm > 0 else { continue }
-
-            let z = Float(mm) / 1000 * depthScale
-            out[joint] = SIMD3<Float>((Float(cx) - geometry.cx) * z / geometry.fx,
-                                      (Float(cy) - geometry.cy) * z / geometry.fy,
+            guard let metres = geometry.depth(at: point, in: depth, confidence: confidence)
+            else { continue }
+            let (px, py) = geometry.pixel(for: point)
+            let z = metres * depthScale
+            out[joint] = SIMD3<Float>((Float(px) - geometry.cx) * z / geometry.fx,
+                                      (Float(py) - geometry.cy) * z / geometry.fy,
                                       z)
         }
         return out
@@ -126,11 +118,8 @@ final class PoseExtractor {
                            background: BackgroundModel) -> [Joint: Bool] {
         var out: [Joint: Bool] = [:]
         for (joint, point) in imagePoints {
-            let px = Int((Double(point.x) * Double(geometry.width)).rounded())
-            let py = Int((Double(point.y) * Double(geometry.height)).rounded())
-            let cx = Swift.min(Swift.max(px, 0), geometry.width - 1)
-            let cy = Swift.min(Swift.max(py, 0), geometry.height - 1)
-            let index = geometry.sourceIndex(x: cx, y: cy)
+            let (px, py) = geometry.pixel(for: point)
+            let index = geometry.sourceIndex(x: px, y: py)
             guard index < depth.count else { continue }
             out[joint] = background.isForeground(index: index, depthMM: depth[index])
         }
@@ -164,6 +153,14 @@ final class LivePoseTracker {
     /// Set once the empty scene has been captured; nil means the size and
     /// distance checks are working alone.
     var background: BackgroundModel?
+
+    /// Whether a detection is due. Checked by the caller *before* it copies
+    /// the depth map: that copy is a full pass over the buffer and doing it
+    /// on every frame only to discard five out of six was costing real
+    /// capture frame rate.
+    func isDue(at timestamp: TimeInterval) -> Bool {
+        !isBusy && timestamp - lastRun >= targetInterval
+    }
 
     func track(pixelBuffer: CVPixelBuffer,
                depth: [UInt16],
