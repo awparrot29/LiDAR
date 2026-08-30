@@ -38,6 +38,8 @@ final class SessionProcessor {
     /// Which depth rotation was measured for the session, and how well it fit.
     private(set) var geometryOutcome: GeometryResolver.Outcome?
     private(set) var resolvedFrameCount = 0
+    /// Individual joint samples dropped for implying impossible motion.
+    private(set) var impossibleSamples = 0
 
     /// Rejection reasons by kind, most common first. Persisted with the
     /// session so an empty recording explains itself instead of just looking
@@ -133,9 +135,12 @@ final class SessionProcessor {
         // untrusted, matching pipelandmark.py's "fall back to previous"
         // behaviour rather than punching a hole in the series.
         var lastGood: [Joint: SIMD3<Float>] = [:]
+        var lastAccepted: [Joint: SIMD3<Float>] = [:]
         var previousCentre: SIMD3<Float>?
         var rejected = 0
         var resolvedFrames = 0
+        var motionGate = MotionGate()
+        let dt = Float(1.0 / Swift.max(manifest.frameRate, 1))
 
         for i in 0..<observations.count {
             let frame = try depths.frame(at: i)
@@ -145,11 +150,30 @@ final class SessionProcessor {
             // a poster and half a patient would be worse than either.
             var candidate: [Joint: SIMD3<Float>] = [:]
             if let observation = observations[i], let frame {
+                // Expected depth per joint: what it measured last, falling
+                // back to Vision's own estimate. This is what lets the sampler
+                // stay on the limb instead of flipping to the floor behind it.
+                var hints: [Joint: Float] = [:]
+                for joint in Joint.allCases {
+                    if let previous = lastAccepted[joint], previous.z > 0 {
+                        hints[joint] = previous.z
+                    } else if let vision = observation.visionCameraRelative[joint],
+                              vision.z.isFinite, vision.z != 0 {
+                        hints[joint] = abs(vision.z)
+                    }
+                }
+
                 candidate = PoseExtractor.fuse(imagePoints: observation.imagePoints,
                                                depth: frame.depth,
                                                confidence: frame.confidence,
                                                geometry: geometry,
-                                               depthScale: manifest.depthScale)
+                                               depthScale: manifest.depthScale,
+                                               hints: hints)
+
+                // Drop samples that would require impossible motion. Not
+                // smoothed — an impossible value is removed, a possible one
+                // is kept exactly as measured.
+                candidate = motionGate.filter(candidate, previous: lastAccepted, dt: dt)
 
                 let foreground = background.map {
                     PoseExtractor.foreground(imagePoints: observation.imagePoints,
@@ -166,6 +190,7 @@ final class SessionProcessor {
                 } else {
                     previousCentre = validator.centre(of: candidate)
                     resolvedFrames += 1
+                    for (joint, position) in candidate { lastAccepted[joint] = position }
                 }
             }
 
@@ -181,6 +206,7 @@ final class SessionProcessor {
 
         rejectedFrameCount = rejected
         resolvedFrameCount = resolvedFrames
+        impossibleSamples = motionGate.rejectedSamples
         let frameCount = observations.count
 
         // 3. Angles and detrended z.

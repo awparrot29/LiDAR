@@ -296,6 +296,9 @@ struct DiagnosticsBanner: View {
                          : m.depthMapping.rawValue)
                         .foregroundStyle(m.depthMappingUsedFallback ? .orange : .primary)
                 }
+                LabeledContent("Impossible samples dropped") {
+                    Text("\(m.impossibleSamples)")
+                }
                 LabeledContent("Alignment fit") {
                     Text(String(format: "%.0f%% plausible", m.depthMappingPlausibility * 100))
                 }

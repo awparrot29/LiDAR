@@ -118,50 +118,91 @@ struct FrameGeometry {
                 Swift.min(Swift.max(py, 0), height - 1))
     }
 
-    /// Median depth in metres over a small patch around the landmark.
+    /// Depth in metres at a landmark, in millimetres of gap that separates a
+    /// limb from what is behind it.
+    static let clusterGapMM = 100
+
+    /// Median depth in metres over a small patch around the landmark,
+    /// resolved against depth edges.
     ///
-    /// Single-pixel sampling was throwing away most frames: a landmark that
-    /// lands one pixel off the body edge reads the wall behind it or an
-    /// invalid zero, and Vision's landmarks are routinely that close to the
-    /// silhouette. A patch median tolerates that without smearing the
-    /// subject into the background the way a mean would.
+    /// A plain patch median was the cause of the left knee jumping half a
+    /// metre between consecutive frames. Vision puts that landmark right on
+    /// the silhouette, so the patch straddles the leg *and* the floor behind
+    /// it — two populations 300-500 mm apart. Whichever one held the majority
+    /// flipped on sub-pixel jitter, and the median flipped with it. In one
+    /// recording the left knee's 95th-percentile frame-to-frame movement was
+    /// 0.52 m against the right knee's 0.08, and 99% of each jump was pure
+    /// depth while the 2D landmark moved half a pixel.
+    ///
+    /// So the samples are split into clusters at depth discontinuities and
+    /// one cluster is chosen, rather than averaging across the edge:
+    ///   * with a `hint` (the joint's last accepted depth, or Vision's own
+    ///     estimate) the cluster nearest that expectation wins;
+    ///   * without one, the nearest cluster with real support wins, because a
+    ///     limb is in front of the room, not behind it.
     func depth(at point: CGPoint, in depth: [UInt16], confidence: [UInt8]?,
-               patch: Int = 2) -> Float? {
+               patch: Int = 2, preferring hint: Float? = nil) -> Float? {
         let (px, py) = pixel(for: point)
-        var samples: [UInt16] = []
-        samples.reserveCapacity((patch * 2 + 1) * (patch * 2 + 1))
 
-        for dy in -patch...patch {
-            for dx in -patch...patch {
-                let x = px + dx, y = py + dy
-                guard x >= 0, x < width, y >= 0, y < height else { continue }
-                let i = sourceIndex(x: x, y: y)
-                guard i < depth.count, depth[i] > 0 else { continue }
-                // Low-confidence LiDAR samples are skipped when there is
-                // anything better in the patch, but a patch that is entirely
-                // low-confidence still yields a value — dropping the joint
-                // outright is what produced the frozen skeleton.
-                if let confidence, i < confidence.count, confidence[i] == 0 { continue }
-                samples.append(depth[i])
-            }
-        }
-
-        if samples.isEmpty {
+        func gather(requireConfidence: Bool) -> [UInt16] {
+            var out: [UInt16] = []
+            out.reserveCapacity((patch * 2 + 1) * (patch * 2 + 1))
             for dy in -patch...patch {
                 for dx in -patch...patch {
                     let x = px + dx, y = py + dy
                     guard x >= 0, x < width, y >= 0, y < height else { continue }
                     let i = sourceIndex(x: x, y: y)
                     guard i < depth.count, depth[i] > 0 else { continue }
-                    samples.append(depth[i])
+                    if requireConfidence, let confidence, i < confidence.count,
+                       confidence[i] == 0 { continue }
+                    out.append(depth[i])
                 }
             }
+            return out
         }
+
+        // Prefer confident samples, but a wholly low-confidence patch still
+        // yields a value: dropping the joint is what froze the skeleton.
+        var samples = gather(requireConfidence: true)
+        if samples.isEmpty { samples = gather(requireConfidence: false) }
         guard !samples.isEmpty else { return nil }
 
         samples.sort()
-        return Float(samples[samples.count / 2]) / 1000
+
+        // Split at gaps: consecutive sorted samples further apart than the
+        // threshold belong to different surfaces.
+        var clusters: [[UInt16]] = []
+        var current: [UInt16] = [samples[0]]
+        for value in samples.dropFirst() {
+            if Int(value) - Int(current[current.count - 1]) > Self.clusterGapMM {
+                clusters.append(current)
+                current = [value]
+            } else {
+                current.append(value)
+            }
+        }
+        clusters.append(current)
+
+        // Ignore clusters too small to be a surface rather than a stray sample.
+        let minimumSupport = Swift.max(2, samples.count / 5)
+        let supported = clusters.filter { $0.count >= minimumSupport }
+        let candidates = supported.isEmpty ? clusters : supported
+
+        func median(_ values: [UInt16]) -> Float { Float(values[values.count / 2]) }
+
+        let chosen: [UInt16]
+        if let hint, hint > 0 {
+            let hintMM = hint * 1000
+            chosen = candidates.min {
+                abs(median($0) - hintMM) < abs(median($1) - hintMM)
+            } ?? candidates[0]
+        } else {
+            // Sorted ascending, so the first cluster is the nearest surface.
+            chosen = candidates[0]
+        }
+        return median(chosen) / 1000
     }
+
 }
 
 /// Works out which rotation lines the depth buffer up with Vision's

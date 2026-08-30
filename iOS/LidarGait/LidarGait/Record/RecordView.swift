@@ -270,6 +270,7 @@ struct RecordView: View {
             updated.processedAt = Date()
             updated.resolvedFrames = processor.resolvedFrameCount
             updated.rejectionSummary = processor.rejectionSummary
+            updated.impossibleSamples = processor.impossibleSamples
             if let outcome = processor.geometryOutcome {
                 updated.depthMapping = outcome.mapping
                 updated.depthMappingCorrelation = outcome.correlation

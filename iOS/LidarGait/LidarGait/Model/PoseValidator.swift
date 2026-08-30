@@ -144,3 +144,68 @@ struct PoseValidator {
         return resolved.reduce(SIMD3<Float>(repeating: 0), +) / Float(resolved.count)
     }
 }
+
+/// Throws out per-joint positions that would require impossible motion.
+///
+/// **Deliberately not a smoothing filter.** A moving average or a low-pass
+/// would flatten the half-metre depth spikes beautifully and would also
+/// flatten what this app exists to measure: Parkinsonian tremor sits at
+/// 4-6 Hz, and the onset of a freezing episode is a sharp edge. Any filter
+/// wide enough to kill a spike is wide enough to blunt those.
+///
+/// So nothing is averaged and nothing is blurred. A sample is either
+/// physically possible and kept exactly as measured, or impossible and
+/// dropped. A knee travelling half a metre in one 60 fps frame is 30 m/s;
+/// that is not a fast walk, it is the depth sample landing on the floor
+/// behind the leg.
+struct MotionGate {
+
+    /// Generous: a sprinting limb's peak is around 5 m/s, and ordinary gait
+    /// is far below that. This is here to reject 30 m/s, not to police speed.
+    var maxSpeed: Float = 5.0
+
+    /// After this many consecutive rejections the new position is accepted
+    /// anyway. A joint that was genuinely occluded and reappears somewhere
+    /// else must be allowed back, or one bad lock strands it for the rest of
+    /// the recording.
+    var relockAfter: Int = 6
+
+    private(set) var rejectedSamples = 0
+    private var staleFrames: [Joint: Int] = [:]
+
+    /// Keeps the joints whose movement since `previous` is possible.
+    mutating func filter(_ candidate: [Joint: SIMD3<Float>],
+                         previous: [Joint: SIMD3<Float>],
+                         dt: Float) -> [Joint: SIMD3<Float>] {
+        guard dt > 0 else { return candidate }
+        let limit = maxSpeed * dt
+
+        var kept: [Joint: SIMD3<Float>] = [:]
+        for (joint, position) in candidate {
+            guard let last = previous[joint], last.z > 0 else {
+                kept[joint] = position
+                staleFrames[joint] = 0
+                continue
+            }
+
+            if simd_length(position - last) <= limit {
+                kept[joint] = position
+                staleFrames[joint] = 0
+            } else if (staleFrames[joint] ?? 0) >= relockAfter {
+                // Held out long enough that the old position is the less
+                // credible of the two.
+                kept[joint] = position
+                staleFrames[joint] = 0
+            } else {
+                staleFrames[joint, default: 0] += 1
+                rejectedSamples += 1
+            }
+        }
+        return kept
+    }
+
+    mutating func reset() {
+        staleFrames.removeAll()
+        rejectedSamples = 0
+    }
+}

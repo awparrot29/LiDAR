@@ -93,14 +93,19 @@ final class PoseExtractor {
     /// screen is validated against exactly the same numbers that end up in
     /// the CSVs — otherwise the preview would happily show a background
     /// detection that processing later throws away.
+    /// - Parameter hints: expected depth per joint — the last accepted value,
+    ///   or Vision's own estimate. Used to pick the right side of a depth edge
+    ///   when the landmark sits on the subject's silhouette.
     static func fuse(imagePoints: [Joint: CGPoint],
                      depth: [UInt16],
                      confidence: [UInt8]?,
                      geometry: FrameGeometry,
-                     depthScale: Float) -> [Joint: SIMD3<Float>] {
+                     depthScale: Float,
+                     hints: [Joint: Float]? = nil) -> [Joint: SIMD3<Float>] {
         var out: [Joint: SIMD3<Float>] = [:]
         for (joint, point) in imagePoints {
-            guard let metres = geometry.depth(at: point, in: depth, confidence: confidence)
+            guard let metres = geometry.depth(at: point, in: depth, confidence: confidence,
+                                              preferring: hints?[joint])
             else { continue }
             let (px, py) = geometry.pixel(for: point)
             let z = metres * depthScale
@@ -184,9 +189,19 @@ final class LivePoseTracker {
                 return
             }
 
+            // The overlay gets the same edge-aware sampling as the saved
+            // data, hinted by Vision's own estimate, so the preview matches
+            // what processing will produce.
+            var hints: [Joint: Float] = [:]
+            for (joint, position) in observation.visionCameraRelative
+            where position.z.isFinite && position.z != 0 {
+                hints[joint] = abs(position.z)
+            }
+
             let metric = PoseExtractor.fuse(imagePoints: observation.imagePoints,
                                             depth: depth, confidence: nil,
-                                            geometry: geometry, depthScale: depthScale)
+                                            geometry: geometry, depthScale: depthScale,
+                                            hints: hints)
 
             let foreground = self.background.map {
                 PoseExtractor.foreground(imagePoints: observation.imagePoints,
