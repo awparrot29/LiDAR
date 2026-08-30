@@ -101,6 +101,9 @@ struct SessionManifest: Codable {
     /// Joint samples dropped for implying impossible motion — the depth
     /// sample landing off the limb rather than the subject teleporting.
     var impossibleSamples: Int = 0
+    /// Joint-frames with no measurement, written as NaN rather than filled in
+    /// with the previous value.
+    var gapSamples: Int = 0
     /// Frames ARKit delivered that the encoder wasn't ready for. Recorded so
     /// a low capture rate can be attributed rather than guessed at.
     var droppedFrames: Int = 0

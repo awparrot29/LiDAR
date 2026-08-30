@@ -40,6 +40,8 @@ final class SessionProcessor {
     private(set) var resolvedFrameCount = 0
     /// Individual joint samples dropped for implying impossible motion.
     private(set) var impossibleSamples = 0
+    /// Joint-frames with no measurement, written as NaN rather than filled in.
+    private(set) var gapSampleCount = 0
 
     /// Rejection reasons by kind, most common first. Persisted with the
     /// session so an empty recording explains itself instead of just looking
@@ -156,6 +158,7 @@ final class SessionProcessor {
         var previousCentre: SIMD3<Float>?
         var rejected = 0
         var resolvedFrames = 0
+        var gapSamples = 0
         var motionGate = MotionGate()
         let dt = Float(1.0 / Swift.max(manifest.frameRate, 1))
 
@@ -180,17 +183,18 @@ final class SessionProcessor {
                     }
                 }
 
-                candidate = PoseExtractor.fuse(imagePoints: observation.imagePoints,
-                                               depth: frame.depth,
-                                               confidence: frame.confidence,
-                                               geometry: geometry,
-                                               depthScale: manifest.depthScale,
-                                               hints: hints)
+                let fused = PoseExtractor.fuseAnchored(imagePoints: observation.imagePoints,
+                                                       depth: frame.depth,
+                                                       confidence: frame.confidence,
+                                                       geometry: geometry,
+                                                       depthScale: manifest.depthScale,
+                                                       hints: hints)
+                candidate = fused.positions
 
                 // Drop samples that would require impossible motion. Not
                 // smoothed — an impossible value is removed, a possible one
                 // is kept exactly as measured.
-                candidate = motionGate.filter(candidate, frame: i, dt: dt)
+                candidate = motionGate.filter(candidate, frame: i, dt: dt, bodyDepth: fused.bodyDepth)
 
                 let foreground = background.map {
                     PoseExtractor.foreground(imagePoints: observation.imagePoints,
@@ -211,8 +215,19 @@ final class SessionProcessor {
             }
 
             for joint in Joint.allCases {
-                let value = candidate[joint] ?? lastGood[joint] ?? SIMD3<Float>(repeating: 0)
-                if candidate[joint] != nil { lastGood[joint] = value }
+                // No measurement means NaN, not the previous frame's value.
+                //
+                // Carrying forward is what produced the "teleport toward the
+                // camera": the skeleton froze on a stale position while the
+                // subject kept walking closer, then snapped forward when
+                // tracking resumed. All four large jumps in one recording came
+                // directly after a frozen run of 2-8 frames, and three of the
+                // four were toward the camera purely because that is the way
+                // the subject was walking. The jump was never a bad sample —
+                // it was several frames of real motion compressed into one,
+                // and the frozen frames before it were fabricated data.
+                let value = candidate[joint] ?? SIMD3<Float>(repeating: .nan)
+                if candidate[joint] != nil { lastGood[joint] = value } else { gapSamples += 1 }
                 positions[joint]?.append(value)
                 visionPositions[joint]?.append(
                     observations[i]?.visionCameraRelative[joint] ?? SIMD3<Float>(repeating: .nan)
@@ -223,6 +238,7 @@ final class SessionProcessor {
         rejectedFrameCount = rejected
         resolvedFrameCount = resolvedFrames
         impossibleSamples = motionGate.rejectedSamples
+        gapSampleCount = gapSamples
         let frameCount = observations.count
 
         // 3. Angles and detrended z.

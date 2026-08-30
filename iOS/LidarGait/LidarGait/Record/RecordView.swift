@@ -271,6 +271,7 @@ struct RecordView: View {
             updated.resolvedFrames = processor.resolvedFrameCount
             updated.rejectionSummary = processor.rejectionSummary
             updated.impossibleSamples = processor.impossibleSamples
+            updated.gapSamples = processor.gapSampleCount
             if let outcome = processor.geometryOutcome {
                 updated.depthMapping = outcome.mapping
                 updated.depthMappingCorrelation = outcome.correlation

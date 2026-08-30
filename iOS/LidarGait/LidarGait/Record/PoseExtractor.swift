@@ -116,6 +116,64 @@ final class PoseExtractor {
         return out
     }
 
+    /// Fuses, then re-checks every joint against the body it belongs to.
+    ///
+    /// A human occupies a limited slab of depth. When a joint's sampled depth
+    /// disagrees with the rest of its own skeleton by more than an arm's
+    /// reach, the sample is on some other surface — and it is nearly always a
+    /// *nearer* one, because the sampler's last resort is "nearest cluster"
+    /// and because a passing limb or the subject's own hand can cut in front
+    /// of the landmark. In one recording the outliers ran 35 toward the
+    /// camera against 21 away, up to 1.56 m.
+    ///
+    /// The body's own median depth is the right anchor: it needs no external
+    /// estimate, it is robust to a few bad joints, and it moves with the
+    /// subject. Offending joints are re-sampled with that anchor as the hint
+    /// — which usually recovers the correct cluster — and only dropped if
+    /// they still disagree.
+    static func fuseAnchored(imagePoints: [Joint: CGPoint],
+                             depth: [UInt16],
+                             confidence: [UInt8]?,
+                             geometry: FrameGeometry,
+                             depthScale: Float,
+                             hints: [Joint: Float]) -> (positions: [Joint: SIMD3<Float>], bodyDepth: Float?) {
+
+        var positions = fuse(imagePoints: imagePoints, depth: depth, confidence: confidence,
+                             geometry: geometry, depthScale: depthScale, hints: hints)
+
+        let depths = positions.values.map(\.z).filter { $0 > 0 }.sorted()
+        guard depths.count >= 4 else { return (positions, nil) }
+        let bodyDepth = depths[depths.count / 2]
+
+        // Generous: a swinging leg puts the knee well in front of the hips and
+        // a reaching arm further still. This is here to catch a metre, not to
+        // flatten real gait.
+        let resampleBeyond: Float = 0.6
+        let dropBeyond: Float = 0.9
+
+        for (joint, position) in positions where abs(position.z - bodyDepth) > resampleBeyond {
+            guard let point = imagePoints[joint] else { continue }
+
+            if let metres = geometry.depth(at: point, in: depth, confidence: confidence,
+                                           preferring: bodyDepth / depthScale) {
+                let z = metres * depthScale
+                if abs(z - bodyDepth) <= dropBeyond {
+                    let (px, py) = geometry.pixel(for: point)
+                    positions[joint] = SIMD3<Float>((Float(px) - geometry.cx) * z / geometry.fx,
+                                                    (Float(py) - geometry.cy) * z / geometry.fy,
+                                                    z)
+                    continue
+                }
+            }
+            // Nothing on this landmark belongs to this body. Leaving it out
+            // carries the previous value forward, which is honest; writing a
+            // metre-wrong position is not.
+            positions[joint] = nil
+        }
+
+        return (positions, bodyDepth)
+    }
+
     /// Tests each landmark against the captured empty scene.
     static func foreground(imagePoints: [Joint: CGPoint],
                            depth: [UInt16],
@@ -198,10 +256,10 @@ final class LivePoseTracker {
                 hints[joint] = abs(position.z)
             }
 
-            let metric = PoseExtractor.fuse(imagePoints: observation.imagePoints,
-                                            depth: depth, confidence: nil,
-                                            geometry: geometry, depthScale: depthScale,
-                                            hints: hints)
+            let metric = PoseExtractor.fuseAnchored(imagePoints: observation.imagePoints,
+                                                    depth: depth, confidence: nil,
+                                                    geometry: geometry, depthScale: depthScale,
+                                                    hints: hints).positions
 
             let foreground = self.background.map {
                 PoseExtractor.foreground(imagePoints: observation.imagePoints,

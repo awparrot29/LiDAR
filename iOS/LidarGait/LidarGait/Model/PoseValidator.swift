@@ -167,11 +167,16 @@ struct MotionGate {
     /// is far below that. This is here to reject 30 m/s, not to police speed.
     var maxSpeed: Float = 5.0
 
-    /// After this many consecutive rejections the new position is accepted
-    /// anyway. A joint that was genuinely occluded and reappears somewhere
-    /// else must be allowed back, or one bad lock strands it for the rest of
-    /// the recording.
+    /// After this many frames missing, a joint is allowed to reappear
+    /// somewhere new — otherwise one bad lock strands it for the rest of the
+    /// recording. Re-locking is *not* unconditional: it still has to agree
+    /// with where the body is. Blind re-locking was letting a joint reappear
+    /// up to 1.5 m in front of the subject and then become the reference for
+    /// everything after it.
     var relockAfter: Int = 6
+
+    /// How far from the body's own median depth a re-locking joint may sit.
+    var relockTolerance: Float = 0.7
 
     private(set) var rejectedSamples = 0
 
@@ -200,7 +205,8 @@ struct MotionGate {
     /// frame teleporting.
     mutating func filter(_ candidate: [Joint: SIMD3<Float>],
                          frame: Int,
-                         dt: Float) -> [Joint: SIMD3<Float>] {
+                         dt: Float,
+                         bodyDepth: Float? = nil) -> [Joint: SIMD3<Float>] {
         guard dt > 0 else { return candidate }
 
         var kept: [Joint: SIMD3<Float>] = [:]
@@ -214,9 +220,11 @@ struct MotionGate {
             let elapsed = Float(Swift.max(frame - last.frame, 1))
             let budget = maxSpeed * dt * elapsed
 
-            if simd_length(position - last.position) <= budget || elapsed >= Float(relockAfter) {
-                // Either plausible, or the joint has been missing long enough
-                // that the stored position is the less credible of the two.
+            let moved = simd_length(position - last.position)
+            let mayRelock = elapsed >= Float(relockAfter)
+                && (bodyDepth.map { abs(position.z - $0) <= relockTolerance } ?? false)
+
+            if moved <= budget || mayRelock {
                 kept[joint] = position
                 lastKept[joint] = (position, frame)
             } else {

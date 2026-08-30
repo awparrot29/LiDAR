@@ -197,20 +197,23 @@ final class SkeletonScene {
 
         var offset = SIMD3<Float>(repeating: 0)
         if follow, let lh = value(.leftHip, i, series), let rh = value(.rightHip, i, series) {
-            offset = (lh + rh) / 2
+            offset = (lh.0 + rh.0) / 2
         }
 
         var placed: [Joint: SIMD3<Float>] = [:]
+        var fresh: [Joint: Bool] = [:]
         for joint in Joint.allCases {
-            guard let raw = value(joint, i, series) else {
+            guard let (raw, isFresh) = value(joint, i, series) else {
                 jointNodes[joint]?.isHidden = true
                 continue
             }
             let p = raw - offset
             let scenePoint = SIMD3<Float>(p.x, -p.y, -p.z)
             placed[joint] = scenePoint
+            fresh[joint] = isFresh
             jointNodes[joint]?.isHidden = false
             jointNodes[joint]?.simdPosition = scenePoint
+            jointNodes[joint]?.opacity = isFresh ? 1.0 : 0.3
         }
 
         for (index, bone) in Joint.bones.enumerated() {
@@ -220,15 +223,27 @@ final class SkeletonScene {
                 continue
             }
             node.isHidden = false
+            node.opacity = (fresh[bone.0] == true && fresh[bone.1] == true) ? 1.0 : 0.3
             place(node, from: a, to: b)
         }
     }
 
-    private func value(_ joint: Joint, _ i: Int, _ series: GaitSeries) -> SIMD3<Float>? {
+    /// Most recent real measurement at or before `i`, and whether it is the
+    /// one for this frame. Gaps are NaN in the data; rather than making a limb
+    /// vanish, the last known position is held and drawn dimmed, so a stale
+    /// joint is visibly stale instead of silently pretending to be measured.
+    private func value(_ joint: Joint, _ i: Int, _ series: GaitSeries) -> (SIMD3<Float>, Bool)? {
         guard let arr = series.positions[joint], i < arr.count else { return nil }
-        let v = arr[i]
-        guard v.x.isFinite, v.y.isFinite, v.z.isFinite, v.z != 0 else { return nil }
-        return v
+        func usable(_ v: SIMD3<Float>) -> Bool {
+            v.x.isFinite && v.y.isFinite && v.z.isFinite && v.z != 0
+        }
+        if usable(arr[i]) { return (arr[i], true) }
+        var k = i - 1
+        while k >= 0 {
+            if usable(arr[k]) { return (arr[k], false) }
+            k -= 1
+        }
+        return nil
     }
 
     /// Stretches and rotates a unit cylinder to span a→b. SCNCylinder is
