@@ -58,7 +58,10 @@ struct PoseValidator {
     // that rejects real patients is far more damaging than one that lets an
     // occasional false positive through.
     var minDistance: Float = 0.6
-    var maxDistance: Float = 6.0
+    /// Apple's LiDAR degrades badly past about 5 m and returns nothing much
+    /// beyond it, so a subject further out cannot be measured however well
+    /// Vision tracks them in the image.
+    var maxDistance: Float = 5.0
     /// Shoulder centre to hip centre. Adult range is roughly 0.40-0.60 m;
     /// the bounds here also have to admit a seated or child subject.
     var torsoRange: ClosedRange<Float> = 0.20...0.85
@@ -171,33 +174,52 @@ struct MotionGate {
     var relockAfter: Int = 6
 
     private(set) var rejectedSamples = 0
-    private var staleFrames: [Joint: Int] = [:]
 
-    /// Keeps the joints whose movement since `previous` is possible.
+    /// Last sample kept for each joint, and the frame it came from.
+    ///
+    /// The gate keeps its own memory rather than being handed the last
+    /// *frame-accepted* pose. Tying it to frame acceptance created a
+    /// deadlock: reject a frame, so the reference never updates, so the next
+    /// frame looks like an even bigger jump, so it is rejected too. One
+    /// recording lost 4289 of 6900 samples that way and tracked 4 frames out
+    /// of 575 — the gate had locked onto a stale position and refused
+    /// everything that disagreed with it.
+    private var lastKept: [Joint: (position: SIMD3<Float>, frame: Int)] = [:]
+
+    /// Expected depth per joint for the depth sampler, so it stays on the
+    /// limb rather than the surface behind it.
+    var depthHints: [Joint: Float] {
+        lastKept.compactMapValues { $0.position.z > 0 ? $0.position.z : nil }
+    }
+
+    /// Keeps the joints whose movement since they were last seen is possible.
+    ///
+    /// The budget scales with how long the joint has been missing: a joint
+    /// unseen for ten frames is allowed ten frames' worth of travel, which is
+    /// what makes occlusion recoverable without opening the door to a single
+    /// frame teleporting.
     mutating func filter(_ candidate: [Joint: SIMD3<Float>],
-                         previous: [Joint: SIMD3<Float>],
+                         frame: Int,
                          dt: Float) -> [Joint: SIMD3<Float>] {
         guard dt > 0 else { return candidate }
-        let limit = maxSpeed * dt
 
         var kept: [Joint: SIMD3<Float>] = [:]
         for (joint, position) in candidate {
-            guard let last = previous[joint], last.z > 0 else {
+            guard let last = lastKept[joint], last.position.z > 0 else {
                 kept[joint] = position
-                staleFrames[joint] = 0
+                lastKept[joint] = (position, frame)
                 continue
             }
 
-            if simd_length(position - last) <= limit {
+            let elapsed = Float(Swift.max(frame - last.frame, 1))
+            let budget = maxSpeed * dt * elapsed
+
+            if simd_length(position - last.position) <= budget || elapsed >= Float(relockAfter) {
+                // Either plausible, or the joint has been missing long enough
+                // that the stored position is the less credible of the two.
                 kept[joint] = position
-                staleFrames[joint] = 0
-            } else if (staleFrames[joint] ?? 0) >= relockAfter {
-                // Held out long enough that the old position is the less
-                // credible of the two.
-                kept[joint] = position
-                staleFrames[joint] = 0
+                lastKept[joint] = (position, frame)
             } else {
-                staleFrames[joint, default: 0] += 1
                 rejectedSamples += 1
             }
         }
@@ -205,7 +227,7 @@ struct MotionGate {
     }
 
     mutating func reset() {
-        staleFrames.removeAll()
+        lastKept.removeAll()
         rejectedSamples = 0
     }
 }

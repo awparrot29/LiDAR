@@ -278,8 +278,17 @@ enum GeometryResolver {
             for trial in trials {
                 var positions: [Joint: SIMD3<Float>] = [:]
                 for (joint, point) in trial.points {
+                    // Hint with Vision's own estimate. Without it the sampler
+                    // falls back to "nearest cluster", and each joint snaps to
+                    // whatever surface happens to be closest in its own patch
+                    // — independently, so the skeleton stops being one body
+                    // and the torso measurement becomes meaningless. That
+                    // made every candidate score 0% plausible on a recording
+                    // where nothing was actually wrong with the depth.
                     guard let z = geometry.depth(at: point, in: trial.depth,
-                                                 confidence: trial.confidence) else { continue }
+                                                 confidence: trial.confidence,
+                                                 preferring: trial.visionZ[joint].map(abs))
+                    else { continue }
                     let (px, py) = geometry.pixel(for: point)
                     positions[joint] = SIMD3<Float>((Float(px) - geometry.cx) * z / geometry.fx,
                                                     (Float(py) - geometry.cy) * z / geometry.fy,

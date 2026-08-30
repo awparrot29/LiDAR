@@ -11,7 +11,7 @@ struct RecordView: View {
     @State private var processing: ProcessingState = .idle
     @State private var showCalibration = false
     @AppStorage("depthScale") private var depthScale: Double = 1.0
-    @AppStorage("maxSubjectDistance") private var maxSubjectDistance: Double = 6.0
+    @AppStorage("maxSubjectDistance") private var maxSubjectDistance: Double = 5.0
     @AppStorage("depthMapping") private var depthMappingRaw: String = DepthMapping.rotate90CW.rawValue
 
     enum ProcessingState: Equatable {

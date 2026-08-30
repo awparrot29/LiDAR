@@ -239,29 +239,126 @@ extension URL: @retroactive Identifiable {
     public var id: String { absoluteString }
 }
 
-/// Plays the recorded walk back. The bundle's rgb.mp4 is the raw capture, so
-/// this is also the ground truth to check the stick figure against.
+/// Plays the recorded walk back, standing it upright.
+///
+/// ARKit hands over frames in the sensor's native landscape orientation
+/// whatever way the phone is held, so a portrait recording plays back on its
+/// side. The rotation is applied as a **video composition at playback time**,
+/// not baked into rgb.mp4: the bundle has to stay byte-compatible with Stray
+/// Scanner, and writing a display transform into the file would make OpenCV
+/// auto-rotate it on the Python side and then rotate it again from imu.csv,
+/// landing the subject on their side in the analysis instead of the video.
+///
+/// The angle comes from the same DepthMapping the analysis measured, so the
+/// video and the stick figure agree. `Rotate` steps it by hand when that
+/// measurement was a fallback and got it wrong.
 @available(iOS 17.0, *)
 struct VideoTab: View {
     let session: Session
+
     @State private var player: AVPlayer?
+    @State private var extraQuarterTurns = 0
+    @State private var baseDegrees: Double = 90
+
+    private var degrees: Double {
+        (baseDegrees + Double(extraQuarterTurns) * 90).truncatingRemainder(dividingBy: 360)
+    }
 
     var body: some View {
         Group {
             if FileManager.default.fileExists(atPath: session.rgbURL.path) {
-                VideoPlayer(player: player)
-                    .onAppear {
-                        // Built here rather than in an initializer: a
-                        // SwiftUI View is recreated constantly, and a new
-                        // AVPlayer per rebuild restarts playback.
-                        if player == nil { player = AVPlayer(url: session.rgbURL) }
+                VStack(spacing: 0) {
+                    VideoPlayer(player: player)
+                    HStack {
+                        Text(String(format: "rotated %.0f°", degrees))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button {
+                            extraQuarterTurns += 1
+                            rebuild()
+                        } label: {
+                            Label("Rotate", systemImage: "rotate.right")
+                        }
+                        .font(.caption)
                     }
-                    .onDisappear { player?.pause() }
+                    .padding(.horizontal)
+                    .padding(.vertical, 8)
+                    .background(.thinMaterial)
+                }
+                .task {
+                    if let manifest = SessionStore.manifest(at: session.url) {
+                        baseDegrees = Self.degrees(for: manifest.depthMapping)
+                    }
+                    rebuild()
+                }
+                .onDisappear { player?.pause() }
             } else {
                 ContentUnavailableView("No video", systemImage: "film",
                                        description: Text("rgb.mp4 is missing from this session."))
             }
         }
+    }
+
+    /// The rotation that stands the recording up, matching how the depth
+    /// buffer is turned for the analysis.
+    static func degrees(for mapping: DepthMapping) -> Double {
+        switch mapping {
+        case .rotate90CW:  return 90
+        case .rotate90CCW: return 270
+        case .identity:    return 0
+        case .rotate180:   return 180
+        }
+    }
+
+    private func rebuild() {
+        let asset = AVURLAsset(url: session.rgbURL)
+        let item = AVPlayerItem(asset: asset)
+        Task {
+            if let composition = await Self.rotation(for: asset, degrees: degrees) {
+                item.videoComposition = composition
+            }
+            await MainActor.run {
+                player?.pause()
+                player = AVPlayer(playerItem: item)
+            }
+        }
+    }
+
+    /// Builds a composition that rotates the frame and resizes the render
+    /// surface to match, so a 90-degree turn produces a portrait video rather
+    /// than a landscape one with the subject cropped out of the sides.
+    static func rotation(for asset: AVURLAsset, degrees: Double) async -> AVMutableVideoComposition? {
+        guard let track = try? await asset.loadTracks(withMediaType: .video).first,
+              let size = try? await track.load(.naturalSize),
+              let duration = try? await asset.load(.duration)
+        else { return nil }
+
+        let radians = CGFloat(degrees * .pi / 180)
+        let quarterTurned = degrees == 90 || degrees == 270
+        let rendered = quarterTurned ? CGSize(width: size.height, height: size.width) : size
+
+        // Rotate about the origin, then translate the result back into frame.
+        var transform = CGAffineTransform(rotationAngle: radians)
+        switch degrees {
+        case 90:  transform = transform.concatenating(.init(translationX: size.height, y: 0))
+        case 180: transform = transform.concatenating(.init(translationX: size.width, y: size.height))
+        case 270: transform = transform.concatenating(.init(translationX: 0, y: size.width))
+        default:  break
+        }
+
+        let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: track)
+        layer.setTransform(transform, at: .zero)
+
+        let instruction = AVMutableVideoCompositionInstruction()
+        instruction.timeRange = CMTimeRange(start: .zero, duration: duration)
+        instruction.layerInstructions = [layer]
+
+        let composition = AVMutableVideoComposition()
+        composition.instructions = [instruction]
+        composition.renderSize = rendered
+        composition.frameDuration = CMTime(value: 1, timescale: 60)
+        return composition
     }
 }
 

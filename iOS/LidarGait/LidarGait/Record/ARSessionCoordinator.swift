@@ -53,7 +53,7 @@ final class ARSessionCoordinator: NSObject, ObservableObject, ARSessionDelegate 
     var depthScale: Float = 1.0
 
     /// How far away a detection may be before it is treated as background.
-    var maxSubjectDistance: Float = 6.0 {
+    var maxSubjectDistance: Float = 5.0 {
         didSet { poseTracker.validator.maxDistance = maxSubjectDistance }
     }
 

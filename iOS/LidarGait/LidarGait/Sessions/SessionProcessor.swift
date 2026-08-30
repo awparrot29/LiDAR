@@ -64,19 +64,37 @@ final class SessionProcessor {
         return counts
     }
 
-    /// Samples the front of the recording and tries every rotation. Capped:
-    /// the answer is a property of how the phone was held, so a couple of
-    /// seconds of frames settles it and a long walk needn't pay for more.
+    /// Samples across the *whole* recording and tries every rotation.
+    ///
+    /// This used to take the first 60 frames with a detection, which is the
+    /// worst window there is: the subject walks *toward* the camera, so the
+    /// start of a recording is where they are furthest away. On one recording
+    /// the walk began 8.8 m out, past the LiDAR's usable range, so every
+    /// candidate scored 0% plausible, the resolver fell back to the default,
+    /// the geometry was wrong for that recording, and 4 frames out of 575
+    /// survived. Striding the whole recording costs nothing extra — depth.bin
+    /// is read sequentially either way — and guarantees the sample spans the
+    /// range the subject actually walked.
     private func resolveGeometry(session: Session, manifest: SessionManifest,
                                  observations: [PoseExtractor.Observation?],
                                  base: FrameGeometry) throws -> GeometryResolver.Outcome {
         let reader = try DepthReader(session: session, manifest: manifest)
         var trials: [(points: [Joint: CGPoint], visionZ: [Joint: Float], depth: [UInt16], confidence: [UInt8]?)] = []
 
+        let wanted = 90
+        let detectedCount = observations.filter { $0?.imagePoints.isEmpty == false }.count
+        let stride = Swift.max(1, detectedCount / wanted)
+        var seen = 0
+
         for i in 0..<observations.count {
+            // depth.bin is sequential, so every frame is read whether or not
+            // it is sampled.
             guard let frame = try reader.frame(at: i) else { break }
-            guard trials.count < 60 else { break }
             guard let observation = observations[i], !observation.imagePoints.isEmpty else { continue }
+
+            let index = seen
+            seen += 1
+            guard index % stride == 0, trials.count < wanted else { continue }
 
             var visionZ: [Joint: Float] = [:]
             for (joint, position) in observation.visionCameraRelative where position.z.isFinite {
@@ -135,7 +153,6 @@ final class SessionProcessor {
         // untrusted, matching pipelandmark.py's "fall back to previous"
         // behaviour rather than punching a hole in the series.
         var lastGood: [Joint: SIMD3<Float>] = [:]
-        var lastAccepted: [Joint: SIMD3<Float>] = [:]
         var previousCentre: SIMD3<Float>?
         var rejected = 0
         var resolvedFrames = 0
@@ -153,12 +170,12 @@ final class SessionProcessor {
                 // Expected depth per joint: what it measured last, falling
                 // back to Vision's own estimate. This is what lets the sampler
                 // stay on the limb instead of flipping to the floor behind it.
-                var hints: [Joint: Float] = [:]
-                for joint in Joint.allCases {
-                    if let previous = lastAccepted[joint], previous.z > 0 {
-                        hints[joint] = previous.z
-                    } else if let vision = observation.visionCameraRelative[joint],
-                              vision.z.isFinite, vision.z != 0 {
+                // The gate's own memory, not the last frame-accepted pose:
+                // tying the hint to frame acceptance is what deadlocked it.
+                var hints = motionGate.depthHints
+                for joint in Joint.allCases where hints[joint] == nil {
+                    if let vision = observation.visionCameraRelative[joint],
+                       vision.z.isFinite, vision.z != 0 {
                         hints[joint] = abs(vision.z)
                     }
                 }
@@ -173,7 +190,7 @@ final class SessionProcessor {
                 // Drop samples that would require impossible motion. Not
                 // smoothed — an impossible value is removed, a possible one
                 // is kept exactly as measured.
-                candidate = motionGate.filter(candidate, previous: lastAccepted, dt: dt)
+                candidate = motionGate.filter(candidate, frame: i, dt: dt)
 
                 let foreground = background.map {
                     PoseExtractor.foreground(imagePoints: observation.imagePoints,
@@ -190,7 +207,6 @@ final class SessionProcessor {
                 } else {
                     previousCentre = validator.centre(of: candidate)
                     resolvedFrames += 1
-                    for (joint, position) in candidate { lastAccepted[joint] = position }
                 }
             }
 
