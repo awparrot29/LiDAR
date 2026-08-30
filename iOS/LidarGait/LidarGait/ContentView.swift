@@ -1,17 +1,21 @@
 import SwiftUI
 
-/// Root NavigationStack. Only the Record screen exists as of M1; the
-/// Sessions list (past recordings → charts + 3D playback) arrives at M4
-/// (see Sessions/SessionListView.swift).
+/// Two tabs: capture, and everything already captured.
+@available(iOS 17.0, *)
 struct ContentView: View {
+    @StateObject private var store = SessionStore()
+
     var body: some View {
-        NavigationStack {
+        TabView {
             RecordView()
-                .navigationBarHidden(true)
+                .environmentObject(store)
+                .tabItem { Label("Record", systemImage: "record.circle") }
+
+            NavigationStack {
+                SessionListView()
+                    .environmentObject(store)
+            }
+            .tabItem { Label("Sessions", systemImage: "list.bullet.rectangle") }
         }
     }
-}
-
-#Preview {
-    ContentView()
 }

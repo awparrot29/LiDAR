@@ -1,15 +1,199 @@
 import SwiftUI
+import SceneKit
+import Combine
+import simd
 
-/// SceneKit bones-over-time playback with a scrubber synced to the time
-/// axis and a camera-follow toggle. Feeds ReplayKit for MP4 export.
-/// TODO (M6 — SceneKit 3D playback).
+/// The stick figure: a SceneKit scene of joint spheres and bone cylinders,
+/// driven by a playhead over the session's frames.
+///
+/// This is the native equivalent of the web app's visualize.py skeleton
+/// movie, except it is interactive — scrub, orbit with a finger, and follow
+/// the walker or watch them cross the scene.
+@available(iOS 17.0, *)
 struct SkeletonPlaybackView: View {
     let session: Session
+    let series: GaitSeries
+
+    @State private var frame: Double = 0
+    @State private var isPlaying = false
+    @State private var followSubject = true
+    @State private var scene = SkeletonScene()
+
+    private var timer: Timer.TimerPublisher { Timer.publish(every: 1.0 / 30, on: .main, in: .common) }
+    @State private var cancellable: Cancellable?
 
     var body: some View {
-        ContentUnavailableView(
-            "3D playback arrives in M6",
-            systemImage: "figure.walk"
-        )
+        VStack(spacing: 0) {
+            SceneView(scene: scene.scene,
+                      pointOfView: scene.cameraNode,
+                      options: [.allowsCameraControl, .autoenablesDefaultLighting])
+                .background(Color(white: 0.08))
+
+            controls
+        }
+        .onAppear {
+            scene.build(series: series)
+            scene.show(frame: 0, series: series, follow: followSubject)
+        }
+        .onChange(of: frame) { _, new in
+            scene.show(frame: Int(new), series: series, follow: followSubject)
+        }
+        .onChange(of: followSubject) { _, follow in
+            scene.show(frame: Int(frame), series: series, follow: follow)
+        }
+        .onDisappear { stop() }
+    }
+
+    private var controls: some View {
+        VStack(spacing: 10) {
+            HStack {
+                Button {
+                    isPlaying ? stop() : play()
+                } label: {
+                    Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                        .font(.title2)
+                        .frame(width: 44, height: 44)
+                }
+
+                Slider(value: $frame, in: 0...Double(max(series.frameCount - 1, 1)))
+
+                Text(String(format: "%.2fs", series.time(Int(frame))))
+                    .font(.caption.monospacedDigit())
+                    .frame(width: 56, alignment: .trailing)
+            }
+
+            Toggle("Follow subject", isOn: $followSubject)
+                .font(.caption)
+        }
+        .padding()
+        .background(.thinMaterial)
+    }
+
+    private func play() {
+        isPlaying = true
+        cancellable = timer.autoconnect().sink { _ in
+            let next = frame + series.frameRate / 30
+            frame = next >= Double(series.frameCount - 1) ? 0 : next
+        }
+    }
+
+    private func stop() {
+        isPlaying = false
+        cancellable?.cancel()
+        cancellable = nil
+    }
+}
+
+/// Holds the SceneKit graph and repositions it per frame.
+///
+/// Nodes are built once and moved, never rebuilt — recreating twelve spheres
+/// and twelve cylinders at 30 fps churns enough to show up as stutter on the
+/// scrubber.
+@available(iOS 17.0, *)
+final class SkeletonScene {
+    let scene = SCNScene()
+    let cameraNode = SCNNode()
+
+    private var jointNodes: [Joint: SCNNode] = [:]
+    private var boneNodes: [SCNNode] = []
+    private let root = SCNNode()
+
+    init() {
+        let camera = SCNCamera()
+        camera.zNear = 0.01
+        camera.zFar = 100
+        cameraNode.camera = camera
+        cameraNode.position = SCNVector3(0, 0.2, 3.2)
+        scene.rootNode.addChildNode(cameraNode)
+        scene.rootNode.addChildNode(root)
+
+        // A floor gives the figure somewhere to stand; without it the depth
+        // of the scene is very hard to read while orbiting.
+        let floor = SCNFloor()
+        floor.reflectivity = 0
+        floor.firstMaterial?.diffuse.contents = UIColor(white: 0.15, alpha: 1)
+        let floorNode = SCNNode(geometry: floor)
+        floorNode.position = SCNVector3(0, -1.0, 0)
+        scene.rootNode.addChildNode(floorNode)
+    }
+
+    func build(series: GaitSeries) {
+        jointNodes.values.forEach { $0.removeFromParentNode() }
+        boneNodes.forEach { $0.removeFromParentNode() }
+        jointNodes.removeAll()
+        boneNodes.removeAll()
+
+        for joint in Joint.allCases {
+            let sphere = SCNSphere(radius: 0.035)
+            sphere.firstMaterial?.diffuse.contents = UIColor.white
+            let node = SCNNode(geometry: sphere)
+            root.addChildNode(node)
+            jointNodes[joint] = node
+        }
+
+        for _ in Joint.bones {
+            let cylinder = SCNCylinder(radius: 0.014, height: 1)
+            cylinder.firstMaterial?.diffuse.contents = UIColor.cyan
+            let node = SCNNode(geometry: cylinder)
+            root.addChildNode(node)
+            boneNodes.append(node)
+        }
+    }
+
+    /// Moves every node to its position for `frame`.
+    ///
+    /// The CSVs use the camera convention (+y down, +z away). SceneKit is
+    /// +y up and looks down -z, so both axes flip — otherwise the figure
+    /// hangs upside-down behind the camera.
+    func show(frame: Int, series: GaitSeries, follow: Bool) {
+        guard series.frameCount > 0 else { return }
+        let i = Swift.min(Swift.max(frame, 0), series.frameCount - 1)
+
+        var offset = SIMD3<Float>(repeating: 0)
+        if follow, let lh = value(.leftHip, i, series), let rh = value(.rightHip, i, series) {
+            offset = (lh + rh) / 2
+        }
+
+        var placed: [Joint: SIMD3<Float>] = [:]
+        for joint in Joint.allCases {
+            guard let raw = value(joint, i, series) else {
+                jointNodes[joint]?.isHidden = true
+                continue
+            }
+            let p = raw - offset
+            let scenePoint = SIMD3<Float>(p.x, -p.y, -p.z)
+            placed[joint] = scenePoint
+            jointNodes[joint]?.isHidden = false
+            jointNodes[joint]?.simdPosition = scenePoint
+        }
+
+        for (index, bone) in Joint.bones.enumerated() {
+            let node = boneNodes[index]
+            guard let a = placed[bone.0], let b = placed[bone.1] else {
+                node.isHidden = true
+                continue
+            }
+            node.isHidden = false
+            place(node, from: a, to: b)
+        }
+    }
+
+    private func value(_ joint: Joint, _ i: Int, _ series: GaitSeries) -> SIMD3<Float>? {
+        guard let arr = series.positions[joint], i < arr.count else { return nil }
+        let v = arr[i]
+        guard v.x.isFinite, v.y.isFinite, v.z.isFinite, v.z != 0 else { return nil }
+        return v
+    }
+
+    /// Stretches and rotates a unit cylinder to span a→b. SCNCylinder is
+    /// built along +y, so the rotation is whatever takes +y to the bone.
+    private func place(_ node: SCNNode, from a: SIMD3<Float>, to b: SIMD3<Float>) {
+        let delta = b - a
+        let length = simd_length(delta)
+        guard length > 0.0001 else { node.isHidden = true; return }
+
+        (node.geometry as? SCNCylinder)?.height = CGFloat(length)
+        node.simdPosition = (a + b) / 2
+        node.simdOrientation = simd_quatf(from: SIMD3<Float>(0, 1, 0), to: delta / length)
     }
 }

@@ -1,11 +1,65 @@
 import Foundation
 
-/// Metadata for one recorded session bundle at
-/// ~/Documents/sessions/<timestamp>/ (Stray-Scanner-compatible: same file
-/// names, formats, and units as the web app's existing pipeline expects).
-struct Session: Identifiable, Codable, Hashable {
-    let id: UUID
-    let timestamp: Date
-    let duration: TimeInterval
-    let frameCount: Int
+/// One recorded session on disk.
+///
+/// The bundle is deliberately Stray-Scanner-compatible — same file names,
+/// same formats, same units — so a bundle can be zipped and fed to the
+/// existing Azure Flask app unchanged for cross-checking. Don't rename
+/// anything here to be tidier; the compatibility is the feature.
+///
+///     sessions/<id>/
+///       rgb.mp4              H.264, native landscape frames
+///       depth/000000.png     16-bit grayscale, millimetres
+///       confidence/000000.png 8-bit grayscale, ARKit 0/1/2
+///       camera_matrix.csv    3x3 intrinsics for the native RGB frame
+///       imu.csv              accelerometer, used to infer how it was held
+///       joints.csv           frame,joint,x,y,z  (our addition, ignored by Python)
+///       data/<joint>.csv     the 18 analysis CSVs (12 XYZ + 6 angle)
+///       session.json         manifest
+struct Session: Identifiable, Hashable {
+    let id: String
+    let url: URL
+    var startedAt: Date
+    var duration: TimeInterval
+    var frameCount: Int
+    var frameRate: Double
+    /// Nil until post-hoc processing has run; set when data/ is populated.
+    var processedAt: Date?
+
+    var isProcessed: Bool { processedAt != nil }
+
+    var rgbURL: URL { url.appendingPathComponent("rgb.mp4") }
+    var depthDir: URL { url.appendingPathComponent("depth") }
+    var confidenceDir: URL { url.appendingPathComponent("confidence") }
+    var dataDir: URL { url.appendingPathComponent("data") }
+    var manifestURL: URL { url.appendingPathComponent("session.json") }
+    var cameraMatrixURL: URL { url.appendingPathComponent("camera_matrix.csv") }
+    var imuURL: URL { url.appendingPathComponent("imu.csv") }
+    var jointsURL: URL { url.appendingPathComponent("joints.csv") }
+
+    /// Raw interleaved capture buffers, deleted once converted to PNGs.
+    var depthBinURL: URL { url.appendingPathComponent("depth.bin") }
+    var confidenceBinURL: URL { url.appendingPathComponent("confidence.bin") }
+}
+
+/// On-disk manifest. Kept separate from `Session` so extra fields can be
+/// added without breaking older bundles.
+struct SessionManifest: Codable {
+    var id: String
+    var startedAt: Date
+    var duration: TimeInterval
+    var frameCount: Int
+    var frameRate: Double
+    var depthWidth: Int
+    var depthHeight: Int
+    var rgbWidth: Int
+    var rgbHeight: Int
+    /// Intrinsics for the native RGB frame.
+    var fx: Float
+    var fy: Float
+    var cx: Float
+    var cy: Float
+    var processedAt: Date?
+    /// Metres-per-unit correction from the calibration screen; 1.0 = uncalibrated.
+    var depthScale: Float = 1.0
 }

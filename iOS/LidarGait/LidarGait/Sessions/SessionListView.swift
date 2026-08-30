@@ -1,18 +1,55 @@
 import SwiftUI
 
-/// Table of past sessions from ~/Documents/sessions/ (name, date, duration,
-/// frame count), swipe-to-delete. Tapping a row opens SessionDetailView.
-/// TODO (M4 — Session list + basic playback).
+/// Past recordings. Bundles also appear in Files under
+/// On My iPhone → LidarGait → sessions, so a whole session can be AirDropped
+/// to a Mac without going through the app.
+@available(iOS 17.0, *)
 struct SessionListView: View {
-    var body: some View {
-        ContentUnavailableView(
-            "Sessions arrive in M4",
-            systemImage: "clock.arrow.circlepath",
-            description: Text("Record + session bundle write ships in M3 first.")
-        )
-    }
-}
+    @EnvironmentObject private var store: SessionStore
 
-#Preview {
-    SessionListView()
+    var body: some View {
+        Group {
+            if store.sessions.isEmpty {
+                ContentUnavailableView(
+                    "No recordings yet",
+                    systemImage: "figure.walk",
+                    description: Text("Record a walk on the Record tab. Joints are extracted when you stop.")
+                )
+            } else {
+                List {
+                    ForEach(store.sessions) { session in
+                        NavigationLink(value: session) {
+                            row(session)
+                        }
+                    }
+                    .onDelete { offsets in
+                        offsets.map { store.sessions[$0] }.forEach(store.delete)
+                    }
+                }
+            }
+        }
+        .navigationTitle("Sessions")
+        .navigationDestination(for: Session.self) { SessionDetailView(session: $0) }
+        .toolbar { EditButton() }
+        .refreshable { store.reload() }
+    }
+
+    private func row(_ session: Session) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(session.startedAt.formatted(date: .abbreviated, time: .shortened))
+                .font(.headline)
+            HStack(spacing: 10) {
+                Label(String(format: "%.1fs", session.duration), systemImage: "clock")
+                Label("\(session.frameCount)", systemImage: "square.stack.3d.down.right")
+                if session.isProcessed {
+                    Label("CSVs", systemImage: "checkmark.seal.fill").foregroundStyle(.green)
+                } else {
+                    Label("unprocessed", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 2)
+    }
 }
