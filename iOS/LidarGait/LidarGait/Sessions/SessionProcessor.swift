@@ -42,6 +42,10 @@ final class SessionProcessor {
     private(set) var impossibleSamples = 0
     /// Joint-frames with no measurement, written as NaN rather than filled in.
     private(set) var gapSampleCount = 0
+    /// Individual joints dropped as not belonging to the body, rather than
+    /// the whole frame being thrown away for them.
+    private(set) var prunedJointCount = 0
+    private(set) var prunedJointsByName: [String: Int] = [:]
 
     /// Rejection reasons by kind, most common first. Persisted with the
     /// session so an empty recording explains itself instead of just looking
@@ -159,6 +163,7 @@ final class SessionProcessor {
         var rejected = 0
         var resolvedFrames = 0
         var gapSamples = 0
+        var prunedJoints: [Joint: Int] = [:]
         var motionGate = MotionGate()
         let dt = Float(1.0 / Swift.max(manifest.frameRate, 1))
 
@@ -195,6 +200,16 @@ final class SessionProcessor {
                 // smoothed — an impossible value is removed, a possible one
                 // is kept exactly as measured.
                 candidate = motionGate.filter(candidate, frame: i, dt: dt, bodyDepth: fused.bodyDepth)
+
+                // Drop the joints that don't belong to this body before
+                // judging the frame, so one bad shoulder no longer costs the
+                // knees and ankles in the same frame.
+                let pruned = validator.prune(candidate)
+                candidate = pruned.kept
+                for (joint, reason) in pruned.dropped {
+                    prunedJoints[joint, default: 0] += 1
+                    _ = reason
+                }
 
                 let foreground = background.map {
                     PoseExtractor.foreground(imagePoints: observation.imagePoints,
@@ -239,6 +254,9 @@ final class SessionProcessor {
         resolvedFrameCount = resolvedFrames
         impossibleSamples = motionGate.rejectedSamples
         gapSampleCount = gapSamples
+        prunedJointCount = prunedJoints.values.reduce(0, +)
+        prunedJointsByName = Dictionary(uniqueKeysWithValues:
+            prunedJoints.map { ($0.key.csvName, $0.value) })
         let frameCount = observations.count
 
         // 3. Angles and detrended z.

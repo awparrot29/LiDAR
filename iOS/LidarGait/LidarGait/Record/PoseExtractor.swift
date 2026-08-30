@@ -266,7 +266,9 @@ final class LivePoseTracker {
                                          depth: depth, geometry: geometry, background: $0)
             }
 
-            if let rejection = self.validator.reject(positions: metric,
+            let pruned = self.validator.prune(metric).kept
+
+            if let rejection = self.validator.reject(positions: pruned,
                                                      confidence: observation.confidence,
                                                      previousCentre: self.previousCentre,
                                                      foreground: foreground) {
@@ -277,8 +279,11 @@ final class LivePoseTracker {
                 return
             }
 
-            self.previousCentre = self.validator.centre(of: metric)
-            completion(Result(points: observation.imagePoints, rejection: nil))
+            self.previousCentre = self.validator.centre(of: pruned)
+            // Only draw the joints that survived, so the overlay shows what
+            // is actually being measured.
+            let drawn = observation.imagePoints.filter { pruned[$0.key] != nil }
+            completion(Result(points: drawn, rejection: nil))
         }
     }
 

@@ -104,6 +104,9 @@ struct SessionManifest: Codable {
     /// Joint-frames with no measurement, written as NaN rather than filled in
     /// with the previous value.
     var gapSamples: Int = 0
+    /// Joints dropped individually instead of costing the whole frame.
+    var prunedJoints: Int = 0
+    var prunedJointsByName: [String: Int] = [:]
     /// Frames ARKit delivered that the encoder wasn't ready for. Recorded so
     /// a low capture rate can be attributed rather than guessed at.
     var droppedFrames: Int = 0

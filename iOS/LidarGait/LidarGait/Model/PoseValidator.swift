@@ -81,6 +81,10 @@ struct PoseValidator {
     /// behind them, and demanding every joint be foreground would reject real
     /// people at the edges of the frame.
     var minForegroundFraction: Float = 0.6
+    /// Anatomical spans needed before the scale check means anything.
+    var minimumSpans: Int = 3
+    /// Fraction of measurable spans that must be human-sized.
+    var minimumPlausibleSpans: Float = 0.6
 
     /// Checks one frame's metric skeleton. Returns nil when the detection
     /// looks like a real person.
@@ -106,27 +110,34 @@ struct PoseValidator {
             }
         }
 
-        let depths = resolved.values.map(\.z)
-        let nearest = depths.min() ?? 0
-        let furthest = depths.max() ?? 0
-        if nearest < minDistance { return .tooClose(nearest) }
-        if nearest > maxDistance { return .tooFar(nearest) }
+        let depths = resolved.values.map(\.z).sorted()
+        let nearest = depths.first ?? 0
+        let furthest = depths.last ?? 0
+        // Judge distance on the body's median rather than its nearest sample:
+        // one stray near pixel used to make a subject at 3 m look like 1 m.
+        let bodyDepth = depths[depths.count / 2]
+        if bodyDepth < minDistance { return .tooClose(bodyDepth) }
+        if bodyDepth > maxDistance { return .tooFar(bodyDepth) }
         if furthest - nearest > maxBodyDepth { return .bodyTooDeep(furthest - nearest) }
 
-        // Torso length is the single most reliable human-scale check: it is
-        // the longest rigid span on the body and the least affected by which
-        // way the subject is facing.
-        if let ls = positions[.leftShoulder], let rs = positions[.rightShoulder],
-           let lh = positions[.leftHip], let rh = positions[.rightHip],
-           ls.z > 0, rs.z > 0, lh.z > 0, rh.z > 0 {
-
-            let shoulderCentre = (ls + rs) / 2
-            let hipCentre = (lh + rh) / 2
-            let torso = simd_length(shoulderCentre - hipCentre)
-            if !torsoRange.contains(torso) { return .notHumanSized(torso: torso) }
-
-            let shoulders = simd_length(ls - rs)
-            if !shoulderRange.contains(shoulders) { return .implausibleShoulders(shoulders) }
+        // Human scale, judged by consensus across every anatomical span that
+        // can be measured — not by the torso alone.
+        //
+        // A single span is not safe here now that individual joints can be
+        // pruned: dropping a joint can leave the torso unmeasurable, and a
+        // check that silently skips is not a check. A poster scaled to 15%
+        // sailed through exactly that way. Every span fails for a poster and
+        // at most a couple fail for a real body with one bad joint, so the
+        // fraction in range separates them cleanly and no single joint can
+        // switch the test off.
+        let spans = measuredSpans(resolved)
+        if spans.count >= minimumSpans {
+            let inRange = spans.filter { $0.plausible }.count
+            let fraction = Float(inRange) / Float(spans.count)
+            if fraction < minimumPlausibleSpans {
+                let worst = spans.first { !$0.plausible }
+                return .notHumanSized(torso: worst?.length ?? .nan)
+            }
         }
 
         if let previousCentre, let centre = centre(of: positions) {
@@ -137,6 +148,48 @@ struct PoseValidator {
         return nil
     }
 
+    /// One measurable bone or body span, and whether it is human-sized.
+    struct Span {
+        let name: String
+        let length: Float
+        let plausible: Bool
+    }
+
+    /// Every span that can be measured from the joints present. Ranges are
+    /// wide on purpose — the job is to tell a person from a chair, not to
+    /// police body shape.
+    func measuredSpans(_ positions: [Joint: SIMD3<Float>]) -> [Span] {
+        var spans: [Span] = []
+
+        func pair(_ name: String, _ a: Joint, _ b: Joint, _ range: ClosedRange<Float>) {
+            guard let p = positions[a], let q = positions[b], p.z > 0, q.z > 0 else { return }
+            let length = simd_length(p - q)
+            spans.append(Span(name: name, length: length, plausible: range.contains(length)))
+        }
+
+        pair("shoulders", .leftShoulder, .rightShoulder, shoulderRange)
+        pair("hips", .leftHip, .rightHip, 0.10...0.50)
+        pair("left thigh", .leftHip, .leftKnee, 0.20...0.70)
+        pair("right thigh", .rightHip, .rightKnee, 0.20...0.70)
+        pair("left shank", .leftKnee, .leftAnkle, 0.20...0.70)
+        pair("right shank", .rightKnee, .rightAnkle, 0.20...0.70)
+        pair("left upper arm", .leftShoulder, .leftElbow, 0.15...0.55)
+        pair("right upper arm", .rightShoulder, .rightElbow, 0.15...0.55)
+        pair("left forearm", .leftElbow, .leftWrist, 0.15...0.50)
+        pair("right forearm", .rightElbow, .rightWrist, 0.15...0.50)
+        pair("left side", .leftShoulder, .leftHip, torsoRange)
+        pair("right side", .rightShoulder, .rightHip, torsoRange)
+
+        if let ls = positions[.leftShoulder], let rs = positions[.rightShoulder],
+           let lh = positions[.leftHip], let rh = positions[.rightHip],
+           ls.z > 0, rs.z > 0, lh.z > 0, rh.z > 0 {
+            let torso = simd_length((ls + rs) / 2 - (lh + rh) / 2)
+            spans.append(Span(name: "torso", length: torso, plausible: torsoRange.contains(torso)))
+        }
+
+        return spans
+    }
+
     /// Hip midpoint where available, otherwise the mean of what resolved.
     func centre(of positions: [Joint: SIMD3<Float>]) -> SIMD3<Float>? {
         if let lh = positions[.leftHip], let rh = positions[.rightHip], lh.z > 0, rh.z > 0 {
@@ -145,6 +198,89 @@ struct PoseValidator {
         let resolved = positions.values.filter { $0.z > 0 && $0.z.isFinite }
         guard !resolved.isEmpty else { return nil }
         return resolved.reduce(SIMD3<Float>(repeating: 0), +) / Float(resolved.count)
+    }
+}
+
+extension PoseValidator {
+
+    /// Why an individual joint was dropped.
+    enum JointRejection: Equatable {
+        case offBody(Float)
+        case brokenTorso(Float)
+        case brokenShoulders(Float)
+    }
+
+    /// How far from the body's median depth a single joint may sit before it
+    /// is treated as being on some other surface. An arm reaching toward the
+    /// camera is the widest legitimate case.
+    var jointDepthTolerance: Float { 0.9 }
+
+    /// Drops the joints that don't belong to this body, instead of throwing
+    /// away the whole frame.
+    ///
+    /// The anthropometric checks are about whether a *body* is plausible, but
+    /// the cause is almost always one bad joint. Rejecting the frame for it
+    /// discarded everything else in that frame too — in one recording 24 of
+    /// 28 rejected frames failed on a torso or shoulder check, taking
+    /// perfectly good knees and ankles with them, and every gap that created
+    /// showed up later as the skeleton freezing and then lurching.
+    ///
+    /// Frame-level rejection still exists and still matters: it is what keeps
+    /// a poster or a coat from being tracked as a person. This runs first, so
+    /// the frame is judged on what actually survived.
+    func prune(_ positions: [Joint: SIMD3<Float>]) -> (kept: [Joint: SIMD3<Float>],
+                                                        dropped: [Joint: JointRejection]) {
+        var kept = positions
+        var dropped: [Joint: JointRejection] = [:]
+
+        func bodyDepth(_ p: [Joint: SIMD3<Float>]) -> Float? {
+            let zs = p.values.map(\.z).filter { $0 > 0 && $0.isFinite }.sorted()
+            guard zs.count >= 4 else { return nil }
+            return zs[zs.count / 2]
+        }
+
+        // 1. Anything sitting well off the body's depth is on another surface.
+        if let body = bodyDepth(kept) {
+            for (joint, position) in kept where abs(position.z - body) > jointDepthTolerance {
+                dropped[joint] = .offBody(position.z - body)
+                kept[joint] = nil
+            }
+        }
+
+        // 2. If the torso still measures wrong, blame the endpoint that
+        // disagrees most with the body rather than the whole frame. Two
+        // passes at most: if removing two joints hasn't fixed it, the frame
+        // itself is suspect and frame-level rejection should have it.
+        for _ in 0..<2 {
+            guard let body = bodyDepth(kept) else { break }
+
+            if let ls = kept[.leftShoulder], let rs = kept[.rightShoulder],
+               let lh = kept[.leftHip], let rh = kept[.rightHip] {
+                let torso = simd_length((ls + rs) / 2 - (lh + rh) / 2)
+                if !torsoRange.contains(torso) {
+                    let worst = [Joint.leftShoulder, .rightShoulder, .leftHip, .rightHip]
+                        .max { abs((kept[$0]?.z ?? body) - body) < abs((kept[$1]?.z ?? body) - body) }
+                    if let worst {
+                        dropped[worst] = .brokenTorso(torso)
+                        kept[worst] = nil
+                        continue
+                    }
+                }
+            }
+
+            if let ls = kept[.leftShoulder], let rs = kept[.rightShoulder] {
+                let span = simd_length(ls - rs)
+                if !shoulderRange.contains(span) {
+                    let worst = abs(ls.z - body) >= abs(rs.z - body) ? Joint.leftShoulder : .rightShoulder
+                    dropped[worst] = .brokenShoulders(span)
+                    kept[worst] = nil
+                    continue
+                }
+            }
+            break
+        }
+
+        return (kept, dropped)
     }
 }
 

@@ -396,6 +396,12 @@ struct DiagnosticsBanner: View {
                 LabeledContent("Impossible samples dropped") {
                     Text("\(m.impossibleSamples)")
                 }
+                LabeledContent("Joints pruned (frame kept)") {
+                    Text("\(m.prunedJoints)")
+                }
+                LabeledContent("Gaps written as NaN") {
+                    Text("\(m.gapSamples)")
+                }
                 LabeledContent("Alignment fit") {
                     Text(String(format: "%.0f%% plausible", m.depthMappingPlausibility * 100))
                 }
