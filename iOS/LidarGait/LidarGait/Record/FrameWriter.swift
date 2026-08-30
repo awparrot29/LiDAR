@@ -30,6 +30,8 @@ final class FrameWriter {
         let depthWidth: Int
         let depthHeight: Int
         let intrinsics: simd_float3x3
+        /// Empty-scene reference captured before this recording, if any.
+        let background: BackgroundModel?
     }
 
     private let config: Config
@@ -71,6 +73,7 @@ final class FrameWriter {
         confidenceHandle = try FileHandle(forWritingTo: confBin)
 
         try writeCameraMatrix()
+        try config.background?.write(to: config.url.appendingPathComponent("background.bin"))
     }
 
     // MARK: - Capture path
@@ -252,7 +255,10 @@ final class FrameWriter {
             rgbWidth: Int(config.rgbSize.width),
             rgbHeight: Int(config.rgbSize.height),
             fx: k[0][0], fy: k[1][1], cx: k[2][0], cy: k[2][1],
-            processedAt: nil
+            processedAt: nil,
+            depthScale: 1.0,
+            hasBackground: config.background != nil,
+            backgroundFrameCount: config.background?.frameCount ?? 0
         )
     }
 

@@ -118,6 +118,24 @@ final class PoseExtractor {
         }
         return out
     }
+
+    /// Tests each landmark against the captured empty scene.
+    static func foreground(imagePoints: [Joint: CGPoint],
+                           depth: [UInt16],
+                           geometry: FrameGeometry,
+                           background: BackgroundModel) -> [Joint: Bool] {
+        var out: [Joint: Bool] = [:]
+        for (joint, point) in imagePoints {
+            let px = Int((Double(point.x) * Double(geometry.width)).rounded())
+            let py = Int((Double(point.y) * Double(geometry.height)).rounded())
+            let cx = Swift.min(Swift.max(px, 0), geometry.width - 1)
+            let cy = Swift.min(Swift.max(py, 0), geometry.height - 1)
+            let index = geometry.sourceIndex(x: cx, y: cy)
+            guard index < depth.count else { continue }
+            out[joint] = background.isForeground(index: index, depthMM: depth[index])
+        }
+        return out
+    }
 }
 
 /// Throttled live pose for the record screen's skeleton overlay.
@@ -143,6 +161,9 @@ final class LivePoseTracker {
     /// leaves the frame budget to the encoder and depth writer.
     var targetInterval: TimeInterval = 0.1
     var validator = PoseValidator()
+    /// Set once the empty scene has been captured; nil means the size and
+    /// distance checks are working alone.
+    var background: BackgroundModel?
 
     func track(pixelBuffer: CVPixelBuffer,
                depth: [UInt16],
@@ -170,9 +191,15 @@ final class LivePoseTracker {
                                             depth: depth, confidence: nil,
                                             geometry: geometry, depthScale: depthScale)
 
+            let foreground = self.background.map {
+                PoseExtractor.foreground(imagePoints: observation.imagePoints,
+                                         depth: depth, geometry: geometry, background: $0)
+            }
+
             if let rejection = self.validator.reject(positions: metric,
                                                      confidence: observation.confidence,
-                                                     previousCentre: self.previousCentre) {
+                                                     previousCentre: self.previousCentre,
+                                                     foreground: foreground) {
                 // Don't clear previousCentre on a rejection: the real subject
                 // is probably still where they were, and forgetting them lets
                 // the next background flicker through unchallenged.

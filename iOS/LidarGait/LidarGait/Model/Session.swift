@@ -36,6 +36,10 @@ struct Session: Identifiable, Hashable {
     var cameraMatrixURL: URL { url.appendingPathComponent("camera_matrix.csv") }
     var imuURL: URL { url.appendingPathComponent("imu.csv") }
     var jointsURL: URL { url.appendingPathComponent("joints.csv") }
+    /// Depth photograph of the empty scene, captured before the walk.
+    /// Deliberately a separate file: the Stray-Scanner-compatible parts of
+    /// the bundle stay byte-identical to what they would be without it.
+    var backgroundURL: URL { url.appendingPathComponent("background.bin") }
 
     /// Raw interleaved capture buffers, deleted once converted to PNGs.
     var depthBinURL: URL { url.appendingPathComponent("depth.bin") }
@@ -62,4 +66,13 @@ struct SessionManifest: Codable {
     var processedAt: Date?
     /// Metres-per-unit correction from the calibration screen; 1.0 = uncalibrated.
     var depthScale: Float = 1.0
+
+    /// Set when an empty-scene reference was captured before this recording.
+    var hasBackground: Bool = false
+    var backgroundFrameCount: Int = 0
+    /// How far the phone moved between capturing the background and finishing
+    /// the walk, in metres. The reference only describes what the camera was
+    /// looking at from where it stood, so a large value here means background
+    /// subtraction should be distrusted.
+    var backgroundCameraDrift: Float = 0
 }

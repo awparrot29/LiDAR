@@ -30,6 +30,20 @@ final class ARSessionCoordinator: NSObject, ObservableObject, ARSessionDelegate 
     /// in the HUD so a bad camera placement is obvious while setting up.
     @Published var poseRejection: PoseValidator.Rejection?
 
+    /// Empty-scene capture: the stage that runs before the subject steps in.
+    enum BackgroundState: Equatable {
+        case none
+        case capturing(progress: Double)
+        case ready(frames: Int, meanDistance: Float)
+
+        var isCapturing: Bool { if case .capturing = self { return true }; return false }
+        var isReady: Bool { if case .ready = self { return true }; return false }
+    }
+    @Published var backgroundState: BackgroundState = .none
+    /// How far the phone has drifted from where the background was captured.
+    /// The reference stops being meaningful if the camera moves.
+    @Published var cameraDrift: Float = 0
+
     @Published private(set) var isRecording = false
     @Published private(set) var recordedFrames = 0
     @Published private(set) var elapsed: TimeInterval = 0
@@ -52,6 +66,10 @@ final class ARSessionCoordinator: NSObject, ObservableObject, ARSessionDelegate 
     private var lastHUDUpdate: TimeInterval = 0
     /// Reused depth scratch for the live overlay, sized on the first frame.
     private var liveDepth: [UInt16] = []
+    private var backgroundAccumulator: BackgroundAccumulator?
+    private var background: BackgroundModel? {
+        didSet { poseTracker.background = background }
+    }
 
     override init() {
         super.init()
@@ -85,6 +103,29 @@ final class ARSessionCoordinator: NSObject, ObservableObject, ARSessionDelegate 
         session.pause()
     }
 
+    // MARK: - Background
+
+    /// Starts sampling the empty scene. The subject must be out of frame:
+    /// anything standing here becomes part of the reference and would then be
+    /// subtracted away during the walk.
+    func captureBackground() {
+        guard let frame = session.currentFrame,
+              let depth = frame.smoothedSceneDepth ?? frame.sceneDepth else { return }
+        let width = CVPixelBufferGetWidth(depth.depthMap)
+        let height = CVPixelBufferGetHeight(depth.depthMap)
+        background = nil
+        cameraDrift = 0
+        backgroundAccumulator = BackgroundAccumulator(width: width, height: height)
+        backgroundState = .capturing(progress: 0)
+    }
+
+    func clearBackground() {
+        backgroundAccumulator = nil
+        background = nil
+        cameraDrift = 0
+        backgroundState = .none
+    }
+
     // MARK: - Recording
 
     func startRecording() {
@@ -100,7 +141,8 @@ final class ARSessionCoordinator: NSObject, ObservableObject, ARSessionDelegate 
             rgbSize: rgbSize,
             depthWidth: CVPixelBufferGetWidth(depth.depthMap),
             depthHeight: CVPixelBufferGetHeight(depth.depthMap),
-            intrinsics: frame.camera.intrinsics
+            intrinsics: frame.camera.intrinsics,
+            background: background
         )
 
         do {
@@ -138,6 +180,7 @@ final class ARSessionCoordinator: NSObject, ObservableObject, ARSessionDelegate 
         do {
             var manifest = try await writer.finalize()
             manifest.depthScale = depthScale
+            manifest.backgroundCameraDrift = cameraDrift
             manifest.startedAt = Date().addingTimeInterval(-manifest.duration)
             try SessionStore.write(manifest, to: url)
             self.writer = nil
@@ -156,6 +199,47 @@ final class ARSessionCoordinator: NSObject, ObservableObject, ARSessionDelegate 
     func session(_ session: ARSession, didUpdate frame: ARFrame) {
         guard let depthData = frame.smoothedSceneDepth ?? frame.sceneDepth else { return }
 
+        // Size the scratch buffer on the first frame that carries depth.
+        if liveDepth.count != CVPixelBufferGetWidth(depthData.depthMap)
+                            * CVPixelBufferGetHeight(depthData.depthMap) {
+            liveDepth = [UInt16](repeating: 0,
+                                 count: CVPixelBufferGetWidth(depthData.depthMap)
+                                      * CVPixelBufferGetHeight(depthData.depthMap))
+        }
+
+        // Empty-scene capture runs before anything else and before recording
+        // is possible, so it never competes with the encoder for the frame.
+        if let accumulator = backgroundAccumulator {
+            copyDepthMillimetres(depthData.depthMap, into: &liveDepth)
+            accumulator.add(liveDepth)
+
+            if accumulator.isComplete {
+                let model = accumulator.build(cameraTransform: frame.camera.transform)
+                backgroundAccumulator = nil
+                let mean = model.map(Self.meanDistance) ?? .nan
+                DispatchQueue.main.async {
+                    self.background = model
+                    self.backgroundState = model == nil
+                        ? .none
+                        : .ready(frames: model!.frameCount, meanDistance: mean)
+                }
+            } else {
+                let progress = accumulator.progress
+                DispatchQueue.main.async { self.backgroundState = .capturing(progress: progress) }
+            }
+            return
+        }
+
+        // The reference only describes the room from where the phone stood.
+        // Surfacing the drift lets the user put it back, or know not to trust
+        // the subtraction.
+        if let background {
+            let drift = background.displacement(from: frame.camera.transform)
+            if abs(drift - cameraDrift) > 0.01 {
+                DispatchQueue.main.async { self.cameraDrift = drift }
+            }
+        }
+
         // Recording first: it is the only part of this callback that must
         // not miss a frame.
         if let writer {
@@ -172,7 +256,7 @@ final class ARSessionCoordinator: NSObject, ObservableObject, ARSessionDelegate 
         // preview runs through the same depth fusion and the same background
         // rejection as the post-hoc pass, so what the user sees on screen is
         // what will survive into the CSVs.
-        if !liveDepth.isEmpty {
+        do {
             copyDepthMillimetres(depthData.depthMap, into: &liveDepth)
             let geometry = FrameGeometry(fx: frame.camera.intrinsics[0][0],
                                          fy: frame.camera.intrinsics[1][1],
@@ -194,10 +278,6 @@ final class ARSessionCoordinator: NSObject, ObservableObject, ARSessionDelegate 
                     self?.poseRejection = result.rejection
                 }
             }
-        } else {
-            liveDepth = [UInt16](repeating: 0,
-                                 count: CVPixelBufferGetWidth(depthData.depthMap)
-                                      * CVPixelBufferGetHeight(depthData.depthMap))
         }
 
         // HUD stats are cosmetic; ~10 Hz is plenty and the full-map scan is
@@ -222,6 +302,18 @@ final class ARSessionCoordinator: NSObject, ObservableObject, ARSessionDelegate 
 
     func session(_ session: ARSession, didFailWithError error: Error) {
         print("ARSession failed: \(error.localizedDescription)")
+    }
+
+    /// Mean of the measured reference distances, for the "background ready"
+    /// readout. Unmeasured pixels are skipped rather than counted as zero.
+    private static func meanDistance(_ model: BackgroundModel) -> Float {
+        var sum: Double = 0
+        var count = 0
+        for mm in model.reference where mm > 0 {
+            sum += Double(mm)
+            count += 1
+        }
+        return count > 0 ? Float(sum / Double(count)) / 1000 : .nan
     }
 
     // MARK: - Depth math

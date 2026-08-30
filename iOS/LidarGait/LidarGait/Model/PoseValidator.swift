@@ -36,6 +36,7 @@ struct PoseValidator {
         case bodyTooDeep(Float)
         case teleported(Float)
         case tooFewJoints(Int)
+        case background(foregroundFraction: Float)
 
         var hudDescription: String {
             switch self {
@@ -47,6 +48,7 @@ struct PoseValidator {
             case .bodyTooDeep(let d):        return String(format: "%.1f m front-to-back — not one body", d)
             case .teleported(let d):         return String(format: "jumped %.1f m — background flicker", d)
             case .tooFewJoints(let n):       return "only \(n) joints resolved"
+            case .background(let f):         return String(format: "background — only %.0f%% in front", f * 100)
             }
         }
     }
@@ -70,17 +72,36 @@ struct PoseValidator {
     /// different object, not a patient sprinting.
     var maxJump: Float = 0.9
     var minJoints: Int = 8
+    /// Fraction of resolved joints that must sit in front of the captured
+    /// empty scene. Not 1.0: a real subject's outline always has a few joints
+    /// whose landmark lands a pixel or two off the body and onto the wall
+    /// behind them, and demanding every joint be foreground would reject real
+    /// people at the edges of the frame.
+    var minForegroundFraction: Float = 0.6
 
     /// Checks one frame's metric skeleton. Returns nil when the detection
     /// looks like a real person.
+    /// - Parameter foreground: per-joint result of testing against the
+    ///   captured empty scene, or nil when no background was captured. When
+    ///   present this is the strongest signal available: it is the only check
+    ///   that knows what the room actually looks like.
     func reject(positions: [Joint: SIMD3<Float>],
                 confidence: Float,
-                previousCentre: SIMD3<Float>?) -> Rejection? {
+                previousCentre: SIMD3<Float>?,
+                foreground: [Joint: Bool]? = nil) -> Rejection? {
 
         let resolved = positions.filter { $0.value.z > 0 && $0.value.z.isFinite }
         guard resolved.count >= minJoints else { return .tooFewJoints(resolved.count) }
 
         if confidence < minConfidence { return .lowConfidence(confidence) }
+
+        if let foreground {
+            let judged = resolved.keys.compactMap { foreground[$0] }
+            if !judged.isEmpty {
+                let fraction = Float(judged.filter { $0 }.count) / Float(judged.count)
+                if fraction < minForegroundFraction { return .background(foregroundFraction: fraction) }
+            }
+        }
 
         let depths = resolved.values.map(\.z)
         let nearest = depths.min() ?? 0

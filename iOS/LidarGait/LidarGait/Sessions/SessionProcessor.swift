@@ -43,6 +43,16 @@ final class SessionProcessor {
 
         let geometry = FrameGeometry(manifest: manifest)
 
+        // The empty-scene reference recorded just before this walk. Nil when
+        // the user skipped that stage, in which case the size and distance
+        // checks work alone.
+        let background = manifest.hasBackground
+            ? BackgroundModel.read(from: session.backgroundURL,
+                                   width: manifest.depthWidth, height: manifest.depthHeight,
+                                   cameraTransform: matrix_identity_float4x4,
+                                   frameCount: manifest.backgroundFrameCount)
+            : nil
+
         // 1. Pose over the recorded video.
         let observations = try await detectPose(session: session,
                                                 frameCount: manifest.frameCount,
@@ -79,9 +89,15 @@ final class SessionProcessor {
                                                geometry: geometry,
                                                depthScale: manifest.depthScale)
 
+                let foreground = background.map {
+                    PoseExtractor.foreground(imagePoints: observation.imagePoints,
+                                             depth: frame.depth, geometry: geometry, background: $0)
+                }
+
                 if let reason = validator.reject(positions: candidate,
                                                  confidence: observation.confidence,
-                                                 previousCentre: previousCentre) {
+                                                 previousCentre: previousCentre,
+                                                 foreground: foreground) {
                     rejections.append((frame: i, reason: reason))
                     rejected += 1
                     candidate = [:]

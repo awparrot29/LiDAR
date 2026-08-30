@@ -48,6 +48,12 @@ struct RecordView: View {
             }
             .padding()
 
+            if coordinator.backgroundState.isCapturing {
+                stageBanner("Hold still — capturing the empty scene.\nMake sure nobody is in frame.")
+            } else if !coordinator.backgroundState.isReady && !coordinator.isRecording {
+                stageBanner("Step 1: aim at the empty scene and tap the dashed square.\nStep 2: have the subject step in, then record.")
+            }
+
             if case .running(let message) = processing {
                 processingOverlay(message)
             }
@@ -103,6 +109,29 @@ struct RecordView: View {
                         coordinator.depthMin, coordinator.depthMax, coordinator.depthMean))
                 .font(.system(.caption, design: .monospaced))
 
+            switch coordinator.backgroundState {
+            case .none:
+                Label("No background captured", systemImage: "square.dashed")
+                    .foregroundStyle(.secondary)
+            case .capturing(let progress):
+                Label(String(format: "Capturing background %.0f%%", progress * 100),
+                      systemImage: "square.dashed.inset.filled")
+                    .foregroundStyle(.cyan)
+            case .ready(let frames, let mean):
+                Label(String(format: "Background: %d frames, %.1f m", frames, mean),
+                      systemImage: "checkmark.square.fill")
+                    .foregroundStyle(.green)
+            }
+
+            // The reference only describes the room from where the phone
+            // stood. Say so early rather than letting it quietly degrade.
+            if coordinator.backgroundState.isReady, coordinator.cameraDrift > 0.10 {
+                Label(String(format: "Camera moved %.0f cm — recapture background",
+                             coordinator.cameraDrift * 100),
+                      systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+            }
+
             if depthScale != 1.0 {
                 Text(String(format: "calibrated x%.4f", depthScale))
                     .font(.system(.caption2, design: .monospaced))
@@ -145,9 +174,39 @@ struct RecordView: View {
 
             Spacer()
 
-            // Balances the ruler button so the shutter stays centred.
-            Color.clear.frame(width: 52, height: 52)
+            Button {
+                coordinator.backgroundState.isReady
+                    ? coordinator.clearBackground()
+                    : coordinator.captureBackground()
+            } label: {
+                Image(systemName: coordinator.backgroundState.isReady
+                      ? "square.dashed.inset.filled" : "square.dashed")
+                    .font(.title2)
+                    .foregroundStyle(coordinator.backgroundState.isReady ? .green : .white)
+                    .frame(width: 52, height: 52)
+                    .background(.black.opacity(0.55), in: Circle())
+            }
+            .disabled(coordinator.isRecording || processing.isRunning
+                      || coordinator.backgroundState.isCapturing)
+            .opacity(coordinator.isRecording ? 0.3 : 1)
         }
+    }
+
+    /// Walks the user through capture-then-record without adding a modal
+    /// step: recording still works with no background, it is just less able
+    /// to tell a subject from the room.
+    private func stageBanner(_ text: String) -> some View {
+        VStack {
+            Spacer()
+            Text(text)
+                .font(.caption)
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.white)
+                .padding(10)
+                .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+                .padding(.bottom, 110)
+        }
+        .allowsHitTesting(false)
     }
 
     private func processingOverlay(_ message: String) -> some View {
