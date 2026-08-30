@@ -1,0 +1,125 @@
+import Foundation
+import simd
+
+/// Rejects false-positive body detections.
+///
+/// Vision will happily find a person in a poster, a coat on a hook, or a
+/// chair across the room. Left alone those land in the CSVs as a second
+/// "subject" jittering in the background.
+///
+/// **Why this gates on size and distance rather than on motion.** The obvious
+/// filter — "anything that isn't moving is background" — is wrong for this
+/// study specifically. Freezing of gait is MDS-UPDRS item 3.11 and a cardinal
+/// Parkinson's sign: the patient stops dead, sometimes for several seconds.
+/// A motion gate would classify a frozen patient as background and delete the
+/// single most clinically significant event in the recording. Worse,
+/// bradykinesia means the more severely affected the patient the less they
+/// move, so a motion threshold would discriminate hardest against exactly the
+/// subjects the study cares most about. It also assumes a fixed camera, which
+/// stops holding the moment anyone records handheld.
+///
+/// Physical plausibility has none of those problems. A frozen patient is
+/// still human-sized and still at a human distance; a poster on the far wall
+/// is not. The LiDAR measures both directly, which is the whole reason this
+/// project uses it.
+struct PoseValidator {
+
+    /// Why a frame's detection was thrown away. Surfaced in the record HUD so
+    /// a bad setup is diagnosable in the field rather than in the CSVs a day
+    /// later.
+    enum Rejection: Equatable {
+        case lowConfidence(Float)
+        case tooFar(Float)
+        case tooClose(Float)
+        case notHumanSized(torso: Float)
+        case implausibleShoulders(Float)
+        case bodyTooDeep(Float)
+        case teleported(Float)
+        case tooFewJoints(Int)
+
+        var hudDescription: String {
+            switch self {
+            case .lowConfidence(let c):      return String(format: "low confidence %.2f", c)
+            case .tooFar(let d):             return String(format: "%.1f m away — beyond range", d)
+            case .tooClose(let d):           return String(format: "%.1f m — too close", d)
+            case .notHumanSized(let t):      return String(format: "torso %.2f m — not a person", t)
+            case .implausibleShoulders(let w): return String(format: "shoulders %.2f m — not a person", w)
+            case .bodyTooDeep(let d):        return String(format: "%.1f m front-to-back — not one body", d)
+            case .teleported(let d):         return String(format: "jumped %.1f m — background flicker", d)
+            case .tooFewJoints(let n):       return "only \(n) joints resolved"
+            }
+        }
+    }
+
+    // Anthropometric bounds, generous on purpose. These exist to separate a
+    // human from a chair, not to screen out unusual body shapes — a filter
+    // that rejects real patients is far more damaging than one that lets an
+    // occasional false positive through.
+    var minDistance: Float = 0.6
+    var maxDistance: Float = 6.0
+    /// Shoulder centre to hip centre. Adult range is roughly 0.40-0.60 m;
+    /// the bounds here also have to admit a seated or child subject.
+    var torsoRange: ClosedRange<Float> = 0.20...0.85
+    var shoulderRange: ClosedRange<Float> = 0.15...0.70
+    /// A real body occupies a limited slab of depth. A detection smeared
+    /// across a person and the wall behind them will not.
+    var maxBodyDepth: Float = 2.0
+    var minConfidence: Float = 0.25
+    /// Metres the subject's centre may move between accepted frames. A person
+    /// walks ~1.5 m/s; anything past this is the detector jumping to a
+    /// different object, not a patient sprinting.
+    var maxJump: Float = 0.9
+    var minJoints: Int = 8
+
+    /// Checks one frame's metric skeleton. Returns nil when the detection
+    /// looks like a real person.
+    func reject(positions: [Joint: SIMD3<Float>],
+                confidence: Float,
+                previousCentre: SIMD3<Float>?) -> Rejection? {
+
+        let resolved = positions.filter { $0.value.z > 0 && $0.value.z.isFinite }
+        guard resolved.count >= minJoints else { return .tooFewJoints(resolved.count) }
+
+        if confidence < minConfidence { return .lowConfidence(confidence) }
+
+        let depths = resolved.values.map(\.z)
+        let nearest = depths.min() ?? 0
+        let furthest = depths.max() ?? 0
+        if nearest < minDistance { return .tooClose(nearest) }
+        if nearest > maxDistance { return .tooFar(nearest) }
+        if furthest - nearest > maxBodyDepth { return .bodyTooDeep(furthest - nearest) }
+
+        // Torso length is the single most reliable human-scale check: it is
+        // the longest rigid span on the body and the least affected by which
+        // way the subject is facing.
+        if let ls = positions[.leftShoulder], let rs = positions[.rightShoulder],
+           let lh = positions[.leftHip], let rh = positions[.rightHip],
+           ls.z > 0, rs.z > 0, lh.z > 0, rh.z > 0 {
+
+            let shoulderCentre = (ls + rs) / 2
+            let hipCentre = (lh + rh) / 2
+            let torso = simd_length(shoulderCentre - hipCentre)
+            if !torsoRange.contains(torso) { return .notHumanSized(torso: torso) }
+
+            let shoulders = simd_length(ls - rs)
+            if !shoulderRange.contains(shoulders) { return .implausibleShoulders(shoulders) }
+        }
+
+        if let previousCentre, let centre = centre(of: positions) {
+            let jump = simd_length(centre - previousCentre)
+            if jump > maxJump { return .teleported(jump) }
+        }
+
+        return nil
+    }
+
+    /// Hip midpoint where available, otherwise the mean of what resolved.
+    func centre(of positions: [Joint: SIMD3<Float>]) -> SIMD3<Float>? {
+        if let lh = positions[.leftHip], let rh = positions[.rightHip], lh.z > 0, rh.z > 0 {
+            return (lh + rh) / 2
+        }
+        let resolved = positions.values.filter { $0.z > 0 && $0.z.isFinite }
+        guard !resolved.isEmpty else { return nil }
+        return resolved.reduce(SIMD3<Float>(repeating: 0), +) / Float(resolved.count)
+    }
+}

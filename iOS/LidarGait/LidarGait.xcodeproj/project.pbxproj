@@ -24,6 +24,7 @@
 		62EAE7D3E9524AC1BAF0CCCD /* CalibrationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 214CBEEFEB6245358DE6FE5A /* CalibrationView.swift */; };
 		58FEE24C70934279A0BCB14E /* SessionProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBC71E2E0A7440128D74C45A /* SessionProcessor.swift */; };
 		67E90EDFA3CC493099A1BCD6 /* SessionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D04ADAC63A748A99115190C /* SessionStore.swift */; };
+		9DE943FCABA34B6981F92F4D /* PoseValidator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 289EC9D7866D435A8FFC2C00 /* PoseValidator.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -45,6 +46,7 @@
 		214CBEEFEB6245358DE6FE5A /* CalibrationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalibrationView.swift; sourceTree = "<group>"; };
 		DBC71E2E0A7440128D74C45A /* SessionProcessor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionProcessor.swift; sourceTree = "<group>"; };
 		3D04ADAC63A748A99115190C /* SessionStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionStore.swift; sourceTree = "<group>"; };
+		289EC9D7866D435A8FFC2C00 /* PoseValidator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PoseValidator.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -76,6 +78,7 @@
 				A274095EB46B4CEC6C82CAFB /* Joint.swift */,
 				B8502F9212C2070E409202E0 /* Frame.swift */,
 				7DE5A4574A7E634E15DA5532 /* Session.swift */,
+				289EC9D7866D435A8FFC2C00 /* PoseValidator.swift */,
 			);
 			path = Model;
 			sourceTree = "<group>";
@@ -207,6 +210,7 @@
 				62EAE7D3E9524AC1BAF0CCCD /* CalibrationView.swift in Sources */,
 				58FEE24C70934279A0BCB14E /* SessionProcessor.swift in Sources */,
 				67E90EDFA3CC493099A1BCD6 /* SessionStore.swift in Sources */,
+				9DE943FCABA34B6981F92F4D /* PoseValidator.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

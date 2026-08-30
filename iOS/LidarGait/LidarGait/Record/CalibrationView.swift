@@ -22,6 +22,7 @@ import SwiftUI
 struct CalibrationView: View {
     @ObservedObject var coordinator: ARSessionCoordinator
     @Binding var depthScale: Double
+    @Binding var maxSubjectDistance: Double
     @Environment(\.dismiss) private var dismiss
 
     @State private var trueDistanceText = "1.00"
@@ -83,6 +84,23 @@ struct CalibrationView: View {
                                 .foregroundStyle(abs(captured - trueDistance) > 0.03 ? .orange : .green)
                         }
                     }
+                }
+
+                Section {
+                    VStack(alignment: .leading) {
+                        HStack {
+                            Text("Ignore beyond")
+                            Spacer()
+                            Text(String(format: "%.1f m", maxSubjectDistance))
+                                .font(.body.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                        Slider(value: $maxSubjectDistance, in: 2...10, step: 0.5)
+                    }
+                } header: {
+                    Text("Subject range")
+                } footer: {
+                    Text("Anything the detector finds further away than this is treated as background. Set it just past where the walk ends — the tighter it is, the less chance of picking up a figure across the room. Detections are also rejected when they aren't human-sized, so a patient who stops walking is still tracked.")
                 }
 
                 Section {

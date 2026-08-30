@@ -26,6 +26,9 @@ final class ARSessionCoordinator: NSObject, ObservableObject, ARSessionDelegate 
     /// never written to disk. The saved joints come from the post-hoc pass.
     @Published var livePose: [Joint: CGPoint] = [:]
     @Published var isTrackingBody = false
+    /// Why the last detection was discarded as background, if it was. Shown
+    /// in the HUD so a bad camera placement is obvious while setting up.
+    @Published var poseRejection: PoseValidator.Rejection?
 
     @Published private(set) var isRecording = false
     @Published private(set) var recordedFrames = 0
@@ -35,6 +38,11 @@ final class ARSessionCoordinator: NSObject, ObservableObject, ARSessionDelegate 
     /// applied to every depth reading during processing.
     var depthScale: Float = 1.0
 
+    /// How far away a detection may be before it is treated as background.
+    var maxSubjectDistance: Float = 6.0 {
+        didSet { poseTracker.validator.maxDistance = maxSubjectDistance }
+    }
+
     private let delegateQueue = DispatchQueue(label: "com.awparrot29.LidarGait.arsession")
     private let poseTracker = LivePoseTracker()
 
@@ -42,6 +50,8 @@ final class ARSessionCoordinator: NSObject, ObservableObject, ARSessionDelegate 
     private var sessionURL: URL?
     private var recordingStart: TimeInterval?
     private var lastHUDUpdate: TimeInterval = 0
+    /// Reused depth scratch for the live overlay, sized on the first frame.
+    private var liveDepth: [UInt16] = []
 
     override init() {
         super.init()
@@ -158,15 +168,36 @@ final class ARSessionCoordinator: NSObject, ObservableObject, ARSessionDelegate 
             }
         }
 
-        // Live skeleton for the overlay, throttled inside the tracker.
-        let orientation = PoseExtractor.orientation(for: .portrait)
-        poseTracker.track(pixelBuffer: frame.capturedImage,
-                          timestamp: frame.timestamp,
-                          orientation: orientation) { [weak self] points in
-            DispatchQueue.main.async {
-                self?.livePose = points
-                self?.isTrackingBody = !points.isEmpty
+        // Live skeleton for the overlay, throttled inside the tracker. The
+        // preview runs through the same depth fusion and the same background
+        // rejection as the post-hoc pass, so what the user sees on screen is
+        // what will survive into the CSVs.
+        if !liveDepth.isEmpty {
+            copyDepthMillimetres(depthData.depthMap, into: &liveDepth)
+            let geometry = FrameGeometry(fx: frame.camera.intrinsics[0][0],
+                                         fy: frame.camera.intrinsics[1][1],
+                                         cx: frame.camera.intrinsics[2][0],
+                                         cy: frame.camera.intrinsics[2][1],
+                                         rgbWidth: CVPixelBufferGetWidth(frame.capturedImage),
+                                         depthWidth: CVPixelBufferGetWidth(depthData.depthMap),
+                                         depthHeight: CVPixelBufferGetHeight(depthData.depthMap))
+
+            poseTracker.track(pixelBuffer: frame.capturedImage,
+                              depth: liveDepth,
+                              geometry: geometry,
+                              depthScale: depthScale,
+                              timestamp: frame.timestamp,
+                              orientation: PoseExtractor.orientation(for: .portrait)) { [weak self] result in
+                DispatchQueue.main.async {
+                    self?.livePose = result.points
+                    self?.isTrackingBody = !result.points.isEmpty
+                    self?.poseRejection = result.rejection
+                }
             }
+        } else {
+            liveDepth = [UInt16](repeating: 0,
+                                 count: CVPixelBufferGetWidth(depthData.depthMap)
+                                      * CVPixelBufferGetHeight(depthData.depthMap))
         }
 
         // HUD stats are cosmetic; ~10 Hz is plenty and the full-map scan is
@@ -194,6 +225,28 @@ final class ARSessionCoordinator: NSObject, ObservableObject, ARSessionDelegate 
     }
 
     // MARK: - Depth math
+
+    /// Float32 metres -> UInt16 millimetres, the same conversion FrameWriter
+    /// applies, so the live overlay and the recording agree to the millimetre.
+    private func copyDepthMillimetres(_ pixelBuffer: CVPixelBuffer, into out: inout [UInt16]) {
+        CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(pixelBuffer) else { return }
+
+        let width = CVPixelBufferGetWidth(pixelBuffer)
+        let height = CVPixelBufferGetHeight(pixelBuffer)
+        let bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
+        guard out.count >= width * height else { return }
+
+        for y in 0..<height {
+            let row = base.advanced(by: y * bytesPerRow).assumingMemoryBound(to: Float32.self)
+            for x in 0..<width {
+                let metres = row[x]
+                let mm = (metres.isFinite && metres > 0) ? metres * 1000 : 0
+                out[y * width + x] = UInt16(Swift.min(Swift.max(mm, 0), 65535))
+            }
+        }
+    }
 
     /// Median depth over a small patch at the centre of the frame. The
     /// calibration screen compares this against a known tape-measured

@@ -11,6 +11,7 @@ struct RecordView: View {
     @State private var processing: ProcessingState = .idle
     @State private var showCalibration = false
     @AppStorage("depthScale") private var depthScale: Double = 1.0
+    @AppStorage("maxSubjectDistance") private var maxSubjectDistance: Double = 6.0
 
     enum ProcessingState: Equatable {
         case idle
@@ -53,12 +54,16 @@ struct RecordView: View {
         }
         .onAppear {
             coordinator.depthScale = Float(depthScale)
+            coordinator.maxSubjectDistance = Float(maxSubjectDistance)
             coordinator.start()
         }
         .onDisappear { coordinator.stop() }
         .onChange(of: depthScale) { _, new in coordinator.depthScale = Float(new) }
+        .onChange(of: maxSubjectDistance) { _, new in coordinator.maxSubjectDistance = Float(new) }
         .sheet(isPresented: $showCalibration) {
-            CalibrationView(coordinator: coordinator, depthScale: $depthScale)
+            CalibrationView(coordinator: coordinator,
+                            depthScale: $depthScale,
+                            maxSubjectDistance: $maxSubjectDistance)
         }
     }
 
@@ -74,9 +79,18 @@ struct RecordView: View {
                     .foregroundStyle(.red)
             }
 
-            Label(coordinator.isTrackingBody ? "Body tracked" : "No body in frame",
-                  systemImage: coordinator.isTrackingBody ? "figure.walk" : "figure.walk.motion")
-                .foregroundStyle(coordinator.isTrackingBody ? .green : .yellow)
+            if coordinator.isTrackingBody {
+                Label("Body tracked", systemImage: "figure.walk")
+                    .foregroundStyle(.green)
+            } else if let rejection = coordinator.poseRejection {
+                // Naming the reason turns "it isn't working" into something
+                // fixable while the person is still standing there.
+                Label("Ignored: \(rejection.hudDescription)", systemImage: "eye.slash")
+                    .foregroundStyle(.orange)
+            } else {
+                Label("No body in frame", systemImage: "figure.walk.motion")
+                    .foregroundStyle(.yellow)
+            }
 
             if coordinator.isRecording {
                 Text(String(format: "REC  %.1fs  ·  %d frames",

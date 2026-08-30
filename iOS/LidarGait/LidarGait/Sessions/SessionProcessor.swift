@@ -26,6 +26,15 @@ final class SessionProcessor {
 
     private let extractor = PoseExtractor()
 
+    /// Configurable so the record screen and the post-hoc pass agree; see
+    /// PoseValidator for why this gates on size and distance, not motion.
+    var validator = PoseValidator()
+
+    /// Frames whose detection was thrown out as background, with the reason.
+    /// Surfaced after processing so a bad recording is diagnosable.
+    private(set) var rejections: [(frame: Int, reason: PoseValidator.Rejection)] = []
+    private(set) var rejectedFrameCount = 0
+
     /// Runs the whole pipeline for one session. Long-running; call from a
     /// background task.
     func process(session: Session,
@@ -53,28 +62,37 @@ final class SessionProcessor {
         // untrusted, matching pipelandmark.py's "fall back to previous"
         // behaviour rather than punching a hole in the series.
         var lastGood: [Joint: SIMD3<Float>] = [:]
+        var previousCentre: SIMD3<Float>?
+        var rejected = 0
 
         for i in 0..<observations.count {
             let frame = try depths.frame(at: i)
-            for joint in Joint.allCases {
-                var value = lastGood[joint] ?? SIMD3<Float>(repeating: 0)
 
-                if let point = observations[i]?.imagePoints[joint] {
-                    let px = Int((Double(point.x) * Double(geometry.width)).rounded())
-                    let py = Int((Double(point.y) * Double(geometry.height)).rounded())
-                    let cx = Swift.min(Swift.max(px, 0), geometry.width - 1)
-                    let cy = Swift.min(Swift.max(py, 0), geometry.height - 1)
+            // Fuse the whole skeleton first, then judge it as a unit. A
+            // background false positive has to be rejected wholesale — half
+            // a poster and half a patient would be worse than either.
+            var candidate: [Joint: SIMD3<Float>] = [:]
+            if let observation = observations[i], let frame {
+                candidate = PoseExtractor.fuse(imagePoints: observation.imagePoints,
+                                               depth: frame.depth,
+                                               confidence: frame.confidence,
+                                               geometry: geometry,
+                                               depthScale: manifest.depthScale)
 
-                    if let z = frame?.depth(x: cx, y: cy, geometry: geometry), z > 0 {
-                        let zc = z * manifest.depthScale
-                        value = SIMD3<Float>(
-                            (Float(cx) - geometry.cx) * zc / geometry.fx,
-                            (Float(cy) - geometry.cy) * zc / geometry.fy,
-                            zc
-                        )
-                        lastGood[joint] = value
-                    }
+                if let reason = validator.reject(positions: candidate,
+                                                 confidence: observation.confidence,
+                                                 previousCentre: previousCentre) {
+                    rejections.append((frame: i, reason: reason))
+                    rejected += 1
+                    candidate = [:]
+                } else {
+                    previousCentre = validator.centre(of: candidate)
                 }
+            }
+
+            for joint in Joint.allCases {
+                let value = candidate[joint] ?? lastGood[joint] ?? SIMD3<Float>(repeating: 0)
+                if candidate[joint] != nil { lastGood[joint] = value }
                 positions[joint]?.append(value)
                 visionPositions[joint]?.append(
                     observations[i]?.visionCameraRelative[joint] ?? SIMD3<Float>(repeating: .nan)
@@ -82,6 +100,7 @@ final class SessionProcessor {
             }
         }
 
+        rejectedFrameCount = rejected
         let frameCount = observations.count
 
         // 3. Angles and detrended z.
@@ -224,27 +243,48 @@ struct FrameGeometry {
     let depthHeight: Int
 
     init(manifest: SessionManifest) {
-        // Intrinsics come in at native RGB scale; both axes shrink by the
-        // same factor down to the depth resolution (1920->256 and 1440->192
-        // are both 1/7.5).
-        let scale = Float(manifest.depthWidth) / Float(manifest.rgbWidth)
-        let sfx = manifest.fx * scale
-        let sfy = manifest.fy * scale
-        let scx = manifest.cx * scale
-        let scy = manifest.cy * scale
+        self.init(fx: manifest.fx, fy: manifest.fy, cx: manifest.cx, cy: manifest.cy,
+                  rgbWidth: manifest.rgbWidth,
+                  depthWidth: manifest.depthWidth, depthHeight: manifest.depthHeight)
+    }
 
-        depthWidth = manifest.depthWidth
-        depthHeight = manifest.depthHeight
+    /// Intrinsics come in at native RGB scale; both axes shrink by the same
+    /// factor down to the depth resolution (1920->256 and 1440->192 are both
+    /// 1/7.5). Shared by the live overlay and the post-hoc pass so that what
+    /// the user sees on screen is measured the same way as what gets saved.
+    init(fx nfx: Float, fy nfy: Float, cx ncx: Float, cy ncy: Float,
+         rgbWidth: Int, depthWidth dw: Int, depthHeight dh: Int) {
+        let scale = Float(dw) / Float(rgbWidth)
+        let sfx = nfx * scale
+        let sfy = nfy * scale
+        let scx = ncx * scale
+        let scy = ncy * scale
+
+        depthWidth = dw
+        depthHeight = dh
 
         // Portrait: ROTATE_90_CLOCKWISE maps (u, v) -> (H - 1 - v, u), so the
         // axes swap and the principal point moves with them.
         rotate = true
-        width = manifest.depthHeight
-        height = manifest.depthWidth
+        width = dh
+        height = dw
         fx = sfy
         fy = sfx
-        cx = Float(manifest.depthHeight - 1) - scy
+        cx = Float(dh - 1) - scy
         cy = scx
+    }
+
+    /// Unprojects a normalized upright-frame landmark to metres, given the
+    /// depth measured at that pixel. This is pipelandmark.py's
+    /// `x = (u - cx) * z / fx` in Swift.
+    func unproject(normalized point: CGPoint, depth z: Float) -> (SIMD3<Float>, Int, Int) {
+        let px = Int((Double(point.x) * Double(width)).rounded())
+        let py = Int((Double(point.y) * Double(height)).rounded())
+        let cxi = Swift.min(Swift.max(px, 0), width - 1)
+        let cyi = Swift.min(Swift.max(py, 0), height - 1)
+        return (SIMD3<Float>((Float(cxi) - cx) * z / fx,
+                             (Float(cyi) - cy) * z / fy,
+                             z), cxi, cyi)
     }
 
     /// Maps a pixel in the upright analysis frame back to the index it
