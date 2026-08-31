@@ -1,0 +1,9 @@
+# Pulled recording data — session-specific, sometimes tens of MB
+depth/
+confidence/
+*.cache
+*.csv
+*.bin
+session.json
+viewer.html
+track_*.json

@@ -1,0 +1,89 @@
+<!doctype html><html><head><meta charset="utf-8"><title>LidarGait local preview</title>
+<style>
+ body{margin:0;background:#111;color:#ddd;font:13px -apple-system,system-ui,sans-serif}
+ .wrap{display:flex;gap:10px;padding:10px}
+ canvas{background:#181818;border:1px solid #333;border-radius:6px}
+ .ctl{padding:0 10px 10px;display:flex;gap:10px;align-items:center}
+ button{background:#2a2a2a;color:#ddd;border:1px solid #444;border-radius:5px;padding:5px 12px}
+ input[type=range]{flex:1}
+ .legend{padding:0 0 3px 2px;color:#888;font-size:11px}
+</style></head><body>
+<div class="wrap">
+  <div><div class="legend">FRONT view (x / height)</div><canvas id="fig" width="290" height="380"></canvas></div>
+  <div><div class="legend">SIDE view (depth / height) &mdash; subject faces right</div><canvas id="side" width="290" height="380"></canvas></div>
+  <div><div class="legend">depth over time &mdash; <span style="color:#f66">L elbow</span>
+       <span style="color:#fa6">R elbow</span> <span style="color:#6f6">L knee</span>
+       <span style="color:#6cf">R knee</span></div><canvas id="trace" width="480" height="380"></canvas></div>
+</div>
+<div class="ctl"><button id="play">Play</button>
+  <input type="range" id="slider" min="0" max="__MAX__" value="0">
+  <span id="lbl" style="width:190px"></span></div>
+<script>
+const TRACK = __TRACK__;
+const BONES=[["left shoulder","right shoulder"],["left shoulder","left elbow"],["left elbow","left wrist"],
+ ["right shoulder","right elbow"],["right elbow","right wrist"],["left hip","right hip"],
+ ["left shoulder","left hip"],["right shoulder","right hip"],["left hip","left knee"],
+ ["left knee","left ankle"],["right hip","right knee"],["right knee","right ankle"]];
+const TRACES=[["left elbow","#f66"],["right elbow","#fa6"],["left knee","#6f6"],["right knee","#6cf"]];
+const LEFT=new Set(["left shoulder","left elbow","left wrist","left hip","left knee","left ankle"]);
+let f=0, playing=false;
+const fig=document.getElementById('fig').getContext('2d');
+const sid=document.getElementById('side').getContext('2d');
+const tx =document.getElementById('trace').getContext('2d');
+let by=[1e9,-1e9], bz=[1e9,-1e9];
+for(const fr of TRACK) for(const k in fr){const p=fr[k];
+  by[0]=Math.min(by[0],p[1]);by[1]=Math.max(by[1],p[1]);
+  bz[0]=Math.min(bz[0],p[2]);bz[1]=Math.max(bz[1],p[2]);}
+const S=210/Math.max(by[1]-by[0],0.5);
+
+function centre(fr){let cx=0,cy=0,cz=0,n=0;
+  for(const k of ["left hip","right hip"]) if(fr[k]){cx+=fr[k][0];cy+=fr[k][1];cz+=fr[k][2];n++;}
+  return n?[cx/n,cy/n,cz/n]:[0,0,0];}
+
+function skeleton(ctx,W,Hh,fr,proj,title){
+  ctx.clearRect(0,0,W,Hh);
+  const c=centre(fr);
+  const P=p=>proj(p,c,W,Hh);
+  ctx.lineWidth=3; ctx.lineCap="round";
+  for(const [a,b] of BONES){ if(!fr[a]||!fr[b])continue;
+    ctx.strokeStyle = (LEFT.has(a)&&LEFT.has(b))?"#4cc9f0":"#f7a072";
+    const A=P(fr[a]),B=P(fr[b]);
+    ctx.beginPath();ctx.moveTo(A[0],A[1]);ctx.lineTo(B[0],B[1]);ctx.stroke();}
+  for(const k in fr){const p=P(fr[k]);
+    const hot=k.includes("elbow")||k.includes("knee");
+    ctx.fillStyle=hot?"#ff6":"#fff";
+    ctx.beginPath();ctx.arc(p[0],p[1],hot?5:3.5,0,7);ctx.fill();}
+  ctx.fillStyle="#888";ctx.font="11px monospace";
+  ctx.fillText(title+"   "+Object.keys(fr).length+"/12",8,16);
+}
+const frontProj=(p,c,W,Hh)=>[W/2+(p[0]-c[0])*S, Hh/2+(p[1]-c[1])*S];
+// side: depth on the horizontal axis, nearer the camera to the right
+const sideProj =(p,c,W,Hh)=>[W/2-(p[2]-c[2])*S, Hh/2+(p[1]-c[1])*S];
+
+function drawTrace(){
+  const W=480,Hh=380,pad=36,w=W-pad-8,h=Hh-30-8;
+  tx.clearRect(0,0,W,Hh);
+  const z0=bz[0]-0.05,z1=bz[1]+0.05;
+  tx.strokeStyle="#333";tx.lineWidth=1;
+  for(let i=0;i<=4;i++){const y=10+h*i/4;tx.beginPath();tx.moveTo(pad,y);tx.lineTo(pad+w,y);tx.stroke();
+    tx.fillStyle="#666";tx.font="10px monospace";tx.fillText((z1-(z1-z0)*i/4).toFixed(2)+"m",2,y+3);}
+  for(const [name,col] of TRACES){tx.strokeStyle=col;tx.lineWidth=1.5;tx.beginPath();let s=false;
+    for(let i=0;i<TRACK.length;i++){const p=TRACK[i][name];
+      if(!p){s=false;continue;}
+      const x=pad+w*i/(TRACK.length-1),y=10+h*(z1-p[2])/(z1-z0);
+      if(!s){tx.moveTo(x,y);s=true;}else tx.lineTo(x,y);}
+    tx.stroke();}
+  const px=pad+w*f/(TRACK.length-1);
+  tx.strokeStyle="#fff";tx.beginPath();tx.moveTo(px,10);tx.lineTo(px,10+h);tx.stroke();
+}
+function render(){const fr=TRACK[f]||{};
+  skeleton(fig,290,380,fr,frontProj,"FRONT");
+  skeleton(sid,290,380,fr,sideProj,"SIDE");
+  drawTrace();
+  document.getElementById('lbl').textContent="frame "+f+"   t = "+(f/60.2).toFixed(2)+" s";
+  document.getElementById('slider').value=f;}
+document.getElementById('slider').oninput=e=>{f=+e.target.value;render();};
+document.getElementById('play').onclick=e=>{playing=!playing;e.target.textContent=playing?"Pause":"Play";};
+setInterval(()=>{if(playing){f=(f+1)%TRACK.length;render();}},1000/60);
+render();
+</script></body></html>

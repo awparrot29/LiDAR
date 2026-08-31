@@ -1,0 +1,51 @@
+# Local processing harness
+
+Runs the device pipeline on a recording **on the Mac**, so the depth-sampling
+and jitter work can be iterated on without a deploy → record → pull cycle.
+A change can be seen in about ten seconds instead of several minutes.
+
+It does not re-run Vision. `landmarks2d.csv` already holds Vision's raw 2D
+landmarks for every frame, so the harness starts from those and re-does only
+the part being worked on: depth sampling, fusion, gating and validation.
+
+## Pulling a recording
+
+`devicectl` copies a whole directory in one call — 324 depth frames in under
+two seconds, so pull the folder rather than looping over files:
+
+```sh
+DEV=<device-udid>
+BUNDLE=com.awparrot29.LidarGait
+SESSION=Documents/sessions/<id>
+
+xcrun devicectl device copy from --device $DEV \
+  --domain-type appDataContainer --domain-identifier $BUNDLE \
+  --source $SESSION/depth --destination ./depth
+
+for f in landmarks2d.csv vision_joints.csv session.json background.bin; do
+  xcrun devicectl device copy from --device $DEV \
+    --domain-type appDataContainer --domain-identifier $BUNDLE \
+    --source $SESSION/$f --destination ./$f
+done
+```
+
+There is no `--username` flag, despite what the help implies.
+
+## Running
+
+```sh
+python3 -c "exec(open('png.py').read()); import os,struct
+files=sorted(f for f in os.listdir('depth') if f.endswith('.png'))
+out=open('depth.cache','wb')
+for f in files: out.write(struct.pack('<%dH'%(256*192), *read_png('depth/'+f)))"
+
+python3 run.py          # pipeline + jitter stats, writes track_shipped.json
+python3 make_viewer.py  # writes viewer.html
+```
+
+## Keeping it honest
+
+`run.py` is a port of the Swift, not the Swift itself, so the two can drift.
+When a change here proves out, port it back and re-check the numbers against
+the same recording before trusting them. `png.py` decodes the 16-bit
+grayscale depth PNGs by hand because this Mac has no numpy or PIL.
