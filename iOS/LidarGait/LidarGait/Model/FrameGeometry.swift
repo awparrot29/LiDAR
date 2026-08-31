@@ -141,8 +141,20 @@ struct FrameGeometry {
     ///   * without one, the nearest cluster with real support wins, because a
     ///     limb is in front of the room, not behind it.
     func depth(at point: CGPoint, in depth: [UInt16], confidence: [UInt8]?,
-               patch: Int = 2, preferring hint: Float? = nil) -> Float? {
-        let (px, py) = pixel(for: point)
+               patch: Int = 2, preferring hint: Float? = nil,
+               background: BackgroundModel? = nil,
+               relocated: inout Bool) -> Float? {
+        var (px, py) = pixel(for: point)
+
+        // If the predicted pixel is on the room rather than on the subject,
+        // go and find the subject. The empty-scene capture tells us exactly
+        // which pixels are room, so this is a measurement, not a guess.
+        if let background, !isForeground(x: px, y: py, depth: depth, background: background),
+           let better = nearestForeground(x: px, y: py, depth: depth, background: background) {
+            px = better.x
+            py = better.y
+            relocated = true
+        }
 
         func gather(requireConfidence: Bool) -> [UInt16] {
             var out: [UInt16] = []
@@ -201,6 +213,46 @@ struct FrameGeometry {
             chosen = candidates[0]
         }
         return median(chosen) / 1000
+    }
+
+
+    /// Convenience for callers that don't care whether the sample moved.
+    func depth(at point: CGPoint, in depth: [UInt16], confidence: [UInt8]?,
+               patch: Int = 2, preferring hint: Float? = nil,
+               background: BackgroundModel? = nil) -> Float? {
+        var ignored = false
+        return self.depth(at: point, in: depth, confidence: confidence, patch: patch,
+                          preferring: hint, background: background, relocated: &ignored)
+    }
+
+    func isForeground(x: Int, y: Int, depth: [UInt16], background: BackgroundModel) -> Bool {
+        let i = sourceIndex(x: x, y: y)
+        guard i < depth.count else { return false }
+        return background.isForeground(index: i, depthMM: depth[i])
+    }
+
+    /// Nearest pixel standing in front of the captured empty scene, searched
+    /// in rings outward.
+    ///
+    /// Three pixels is the limit on purpose: at this resolution a limb is only
+    /// about nine pixels wide, so searching further starts finding a
+    /// *different* body part rather than the one that was asked for.
+    func nearestForeground(x: Int, y: Int, depth: [UInt16], background: BackgroundModel,
+                           maxRadius: Int = 3) -> (x: Int, y: Int)? {
+        for r in 1...maxRadius {
+            var best: (dist: Float, x: Int, y: Int)?
+            for dy in -r...r {
+                for dx in -r...r where Swift.max(abs(dx), abs(dy)) == r {
+                    let nx = x + dx, ny = y + dy
+                    guard nx >= 0, nx < width, ny >= 0, ny < height else { continue }
+                    guard isForeground(x: nx, y: ny, depth: depth, background: background) else { continue }
+                    let dist = Float(dx * dx + dy * dy).squareRoot()
+                    if best == nil || dist < best!.dist { best = (dist, nx, ny) }
+                }
+            }
+            if let best { return (best.x, best.y) }
+        }
+        return nil
     }
 
 }

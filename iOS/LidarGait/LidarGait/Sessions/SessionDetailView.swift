@@ -396,6 +396,9 @@ struct DiagnosticsBanner: View {
                 LabeledContent("Impossible samples dropped") {
                     Text("\(m.impossibleSamples)")
                 }
+                LabeledContent("Samples snapped onto subject") {
+                    Text("\(m.relocatedSamples)")
+                }
                 LabeledContent("Joints pruned (frame kept)") {
                     Text("\(m.prunedJoints)")
                 }

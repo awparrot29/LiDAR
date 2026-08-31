@@ -44,6 +44,10 @@ final class SessionProcessor {
     private(set) var gapSampleCount = 0
     /// Individual joints dropped as not belonging to the body, rather than
     /// the whole frame being thrown away for them.
+    /// Samples whose pixel was moved onto the subject because the predicted
+    /// one was on the room. Provenance matters: these are still measured, but
+    /// measured a pixel or two from where the model pointed.
+    private(set) var relocatedSamples = 0
     private(set) var prunedJointCount = 0
     private(set) var prunedJointsByName: [String: Int] = [:]
 
@@ -164,6 +168,12 @@ final class SessionProcessor {
         var resolvedFrames = 0
         var gapSamples = 0
         var prunedJoints: [Joint: Int] = [:]
+        var relocated = 0
+
+        // The empty-scene reference only describes the room from where the
+        // phone stood. If it moved, steering samples by it would be worse
+        // than not steering at all.
+        let usableBackground = manifest.backgroundCameraDrift < 0.10 ? background : nil
         var motionGate = MotionGate()
         let dt = Float(1.0 / Swift.max(manifest.frameRate, 1))
 
@@ -193,7 +203,9 @@ final class SessionProcessor {
                                                        confidence: frame.confidence,
                                                        geometry: geometry,
                                                        depthScale: manifest.depthScale,
-                                                       hints: hints)
+                                                       hints: hints,
+                                                       background: usableBackground,
+                                                       relocatedCount: &relocated)
                 candidate = fused.positions
 
                 // Drop samples that would require impossible motion. Not
@@ -254,6 +266,7 @@ final class SessionProcessor {
         resolvedFrameCount = resolvedFrames
         impossibleSamples = motionGate.rejectedSamples
         gapSampleCount = gapSamples
+        relocatedSamples = relocated
         prunedJointCount = prunedJoints.values.reduce(0, +)
         prunedJointsByName = Dictionary(uniqueKeysWithValues:
             prunedJoints.map { ($0.key.csvName, $0.value) })

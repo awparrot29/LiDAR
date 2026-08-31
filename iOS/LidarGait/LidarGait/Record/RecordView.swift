@@ -273,6 +273,7 @@ struct RecordView: View {
             updated.impossibleSamples = processor.impossibleSamples
             updated.gapSamples = processor.gapSampleCount
             updated.prunedJoints = processor.prunedJointCount
+            updated.relocatedSamples = processor.relocatedSamples
             updated.prunedJointsByName = processor.prunedJointsByName
             if let outcome = processor.geometryOutcome {
                 updated.depthMapping = outcome.mapping

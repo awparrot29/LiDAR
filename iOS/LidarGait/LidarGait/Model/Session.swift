@@ -106,6 +106,9 @@ struct SessionManifest: Codable {
     var gapSamples: Int = 0
     /// Joints dropped individually instead of costing the whole frame.
     var prunedJoints: Int = 0
+    /// Samples read from a pixel moved onto the subject because the predicted
+    /// one was on the background.
+    var relocatedSamples: Int = 0
     var prunedJointsByName: [String: Int] = [:]
     /// Frames ARKit delivered that the encoder wasn't ready for. Recorded so
     /// a low capture rate can be attributed rather than guessed at.

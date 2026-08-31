@@ -101,12 +101,21 @@ final class PoseExtractor {
                      confidence: [UInt8]?,
                      geometry: FrameGeometry,
                      depthScale: Float,
-                     hints: [Joint: Float]? = nil) -> [Joint: SIMD3<Float>] {
+                     hints: [Joint: Float]? = nil,
+                     background: BackgroundModel? = nil,
+                     relocatedCount: UnsafeMutablePointer<Int>? = nil) -> [Joint: SIMD3<Float>] {
         var out: [Joint: SIMD3<Float>] = [:]
         for (joint, point) in imagePoints {
+            var relocated = false
             guard let metres = geometry.depth(at: point, in: depth, confidence: confidence,
-                                              preferring: hints?[joint])
+                                              preferring: hints?[joint],
+                                              background: background,
+                                              relocated: &relocated)
             else { continue }
+            if relocated { relocatedCount?.pointee += 1 }
+            // x and y stay on Vision's landmark even when the depth had to be
+            // read a pixel or two away: the relocation exists to find a valid
+            // distance, not to second-guess where the joint is.
             let (px, py) = geometry.pixel(for: point)
             let z = metres * depthScale
             out[joint] = SIMD3<Float>((Float(px) - geometry.cx) * z / geometry.fx,
@@ -136,10 +145,13 @@ final class PoseExtractor {
                              confidence: [UInt8]?,
                              geometry: FrameGeometry,
                              depthScale: Float,
-                             hints: [Joint: Float]) -> (positions: [Joint: SIMD3<Float>], bodyDepth: Float?) {
+                             hints: [Joint: Float],
+                             background: BackgroundModel? = nil,
+                             relocatedCount: UnsafeMutablePointer<Int>? = nil) -> (positions: [Joint: SIMD3<Float>], bodyDepth: Float?) {
 
         var positions = fuse(imagePoints: imagePoints, depth: depth, confidence: confidence,
-                             geometry: geometry, depthScale: depthScale, hints: hints)
+                             geometry: geometry, depthScale: depthScale, hints: hints,
+                             background: background, relocatedCount: relocatedCount)
 
         let depths = positions.values.map(\.z).filter { $0 > 0 }.sorted()
         guard depths.count >= 4 else { return (positions, nil) }
@@ -256,10 +268,13 @@ final class LivePoseTracker {
                 hints[joint] = abs(position.z)
             }
 
+            // The overlay steers by the same empty-scene reference as the
+            // recording, so the preview shows what will be measured.
             let metric = PoseExtractor.fuseAnchored(imagePoints: observation.imagePoints,
                                                     depth: depth, confidence: nil,
                                                     geometry: geometry, depthScale: depthScale,
-                                                    hints: hints).positions
+                                                    hints: hints,
+                                                    background: self.background).positions
 
             let foreground = self.background.map {
                 PoseExtractor.foreground(imagePoints: observation.imagePoints,
