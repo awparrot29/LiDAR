@@ -1,5 +1,6 @@
 import SwiftUI
 import ARKit
+import AVFoundation
 
 /// The capture screen: live camera, live stick figure, record button, and the
 /// post-hoc processing that turns a finished recording into CSVs.
@@ -19,6 +20,13 @@ struct RecordView: View {
     /// MDS-UPDRS item for the next recording; remembered between launches.
     @AppStorage("testID") private var testID: String = MDSTest.gait.rawValue
     @State private var captureWarning: String?
+    /// Self-timer, for recording yourself: seconds of spoken countdown before
+    /// recording starts (0 = off), and seconds after which it stops on its own.
+    @AppStorage("selfTimerSeconds") private var selfTimer: Int = 0
+    @AppStorage("autoStopSeconds") private var autoStop: Int = 0
+    @State private var countdown: Int?
+    @State private var countdownTask: Task<Void, Never>?
+    @State private var autoStopTask: Task<Void, Never>?
 
     private var selectedTest: MDSTest { MDSTest(rawValue: testID) ?? .gait }
 
@@ -63,19 +71,31 @@ struct RecordView: View {
                     }
                 }
                 Spacer()
-                testPicker
+                HStack(spacing: 10) {
+                    testPicker
+                    timerMenu
+                }
+                .padding(.bottom, 8)
                 controls
             }
             .padding()
 
             if coordinator.backgroundState.isCapturing {
                 stageBanner("Hold still — capturing the empty room.\nMake sure nobody is in frame.")
+            } else if countdown != nil {
+                EmptyView()
             } else if coordinator.isRecording {
-                stageBanner("Recording. Tap the red button again when the walk is done.")
+                stageBanner(autoStop > 0
+                            ? "Recording. It stops by itself after \(autoStop) s, or tap the red button."
+                            : "Recording. Tap the red button again when the walk is done.")
             } else if !coordinator.backgroundState.isReady {
                 stageBanner("Step 1: put the phone where it will stay, aim at the empty room, and tap the dashed square.\nStep 2: have the person step in, then tap the red button to record.")
             } else {
                 stageBanner("Ready. Keep the phone where it is, have the person step in, then tap the red button to record.")
+            }
+
+            if let countdown {
+                countdownOverlay(countdown)
             }
 
             if isFinishing {
@@ -198,9 +218,67 @@ struct RecordView: View {
                 .padding(.vertical, 8)
                 .background(.black.opacity(0.55), in: Capsule())
         }
-        .disabled(coordinator.isRecording || isBusy)
+        .disabled(coordinator.isRecording || isBusy || countdown != nil)
         .opacity(coordinator.isRecording ? 0.4 : 1)
-        .padding(.bottom, 8)
+    }
+
+    /// For recording yourself: a countdown long enough to walk to the start
+    /// spot, spoken aloud so it can be heard from across the room, and an
+    /// optional stop so nobody has to come back to the phone mid-walk.
+    private var timerMenu: some View {
+        Menu {
+            Picker("Countdown before recording", selection: $selfTimer) {
+                Text("No countdown").tag(0)
+                Text("5 s countdown").tag(5)
+                Text("10 s countdown").tag(10)
+                Text("15 s countdown").tag(15)
+            }
+            Picker("Stop automatically", selection: $autoStop) {
+                Text("Stop by tapping").tag(0)
+                Text("Stop after 10 s").tag(10)
+                Text("Stop after 15 s").tag(15)
+                Text("Stop after 20 s").tag(20)
+                Text("Stop after 30 s").tag(30)
+            }
+        } label: {
+            Label(timerLabel, systemImage: selfTimer > 0 || autoStop > 0 ? "timer" : "timer")
+                .font(.callout.weight(.medium))
+                .foregroundStyle(selfTimer > 0 || autoStop > 0 ? .yellow : .white)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(.black.opacity(0.55), in: Capsule())
+        }
+        .disabled(coordinator.isRecording || isBusy || countdown != nil)
+        .opacity(coordinator.isRecording ? 0.4 : 1)
+    }
+
+    private var timerLabel: String {
+        switch (selfTimer, autoStop) {
+        case (0, 0):     return "Timer off"
+        case (let t, 0): return "\(t) s"
+        case (0, let a): return "stop \(a) s"
+        case (let t, let a): return "\(t) s · stop \(a) s"
+        }
+    }
+
+    private func countdownOverlay(_ seconds: Int) -> some View {
+        VStack(spacing: 12) {
+            Text("\(seconds)")
+                .font(.system(size: 120, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(.white)
+                .contentTransition(.numericText(countsDown: true))
+            Text("Get to your starting spot.\nRecording starts when the countdown ends.")
+                .font(.callout)
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.white)
+            Text("Tap the button to cancel")
+                .font(.caption)
+                .foregroundStyle(.white.opacity(0.7))
+        }
+        .padding(24)
+        .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 20))
+        .allowsHitTesting(false)
     }
 
     private var controls: some View {
@@ -287,10 +365,51 @@ struct RecordView: View {
     // MARK: - Actions
 
     private func toggleRecording() {
-        if coordinator.isRecording {
+        if countdown != nil {
+            // Tapping during the countdown cancels it.
+            countdownTask?.cancel()
+            countdownTask = nil
+            countdown = nil
+            Announcer.shared.say("Cancelled")
+        } else if coordinator.isRecording {
+            autoStopTask?.cancel()
+            autoStopTask = nil
             Task { await finishRecording() }
+        } else if selfTimer > 0 {
+            startCountdown()
         } else {
-            coordinator.startRecording()
+            beginRecording()
+        }
+    }
+
+    private func startCountdown() {
+        countdown = selfTimer
+        Announcer.shared.say("Recording in \(selfTimer) seconds")
+        countdownTask = Task { @MainActor in
+            for remaining in stride(from: selfTimer, through: 1, by: -1) {
+                countdown = remaining
+                // The last three seconds are spoken: "3, 2, 1".
+                if remaining <= 3 { Announcer.shared.say("\(remaining)") }
+                try? await Task.sleep(for: .seconds(1))
+                if Task.isCancelled { return }
+            }
+            countdown = nil
+            countdownTask = nil
+            beginRecording()
+        }
+    }
+
+    private func beginRecording() {
+        coordinator.startRecording()
+        if selfTimer > 0 || autoStop > 0 { Announcer.shared.say("Recording") }
+        guard autoStop > 0 else { return }
+        let seconds = autoStop
+        autoStopTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled, coordinator.isRecording else { return }
+            autoStopTask = nil
+            Announcer.shared.say("Done")
+            await finishRecording()
         }
     }
 
@@ -416,4 +535,24 @@ struct ARPreviewView: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: ARSCNView, context: Context) {}
+}
+
+/// Speaks the countdown. Speech rather than system sounds: those are
+/// silenced by the ring/silent switch, and a countdown nobody hears from
+/// across the room is no help to someone recording themselves.
+@MainActor
+final class Announcer {
+    static let shared = Announcer()
+    private let synthesizer = AVSpeechSynthesizer()
+
+    func say(_ text: String) {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+        try? session.setActive(true)
+        synthesizer.stopSpeaking(at: .immediate)
+        let utterance = AVSpeechUtterance(string: text)
+        utterance.rate = AVSpeechUtteranceDefaultSpeechRate
+        utterance.volume = 1
+        synthesizer.speak(utterance)
+    }
 }

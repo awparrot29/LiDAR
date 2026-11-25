@@ -205,6 +205,7 @@ final class SessionProcessor {
         // behaviour rather than punching a hole in the series.
         var lastGood: [Joint: SIMD3<Float>] = [:]
         var previousCentre: SIMD3<Float>?
+        var previousCentreFrame = 0
         var rejected = 0
         var usablePixels = 0
         var measuredPixels = 0
@@ -277,12 +278,14 @@ final class SessionProcessor {
                 if let reason = validator.reject(positions: candidate,
                                                  confidence: observation.confidence,
                                                  previousCentre: previousCentre,
+                                                 secondsSincePrevious: Float(i - previousCentreFrame) * dt,
                                                  foreground: foreground) {
                     rejections.append((frame: i, reason: reason))
                     rejected += 1
                     candidate = [:]
                 } else {
                     previousCentre = validator.centre(of: candidate)
+                    previousCentreFrame = i
                     resolvedFrames += 1
                 }
             }

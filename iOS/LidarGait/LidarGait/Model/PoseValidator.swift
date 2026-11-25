@@ -74,6 +74,9 @@ struct PoseValidator {
     /// walks ~1.5 m/s; anything past this is the detector jumping to a
     /// different object, not a patient sprinting.
     var maxJump: Float = 0.9
+    /// How fast the allowance grows while no frame is accepted, m/s. Above
+    /// walking speed, so a stale reference can never lock the subject out.
+    var maxSubjectSpeed: Float = 2.5
     var minJoints: Int = 8
     /// Fraction of resolved joints that must sit in front of the captured
     /// empty scene. Not 1.0: a real subject's outline always has a few joints
@@ -95,6 +98,7 @@ struct PoseValidator {
     func reject(positions: [Joint: SIMD3<Float>],
                 confidence: Float,
                 previousCentre: SIMD3<Float>?,
+                secondsSincePrevious: Float = 0,
                 foreground: [Joint: Bool]? = nil) -> Rejection? {
 
         let resolved = positions.filter { $0.value.z > 0 && $0.value.z.isFinite }
@@ -140,9 +144,17 @@ struct PoseValidator {
             }
         }
 
+        // The allowance grows with the time since the reference was taken.
+        // A fixed 0.9 m deadlocked: the reference only updates on an accepted
+        // frame, so once one bad frame was accepted (the subject entering at
+        // the edge of the view, 2026-11-25) every real frame after it was a
+        // "jump" from it, and 209 frames in a row were thrown away until the
+        // subject happened to walk back near that spot. Same remedy as
+        // MotionGate's per-joint budget.
         if let previousCentre, let centre = centre(of: positions) {
             let jump = simd_length(centre - previousCentre)
-            if jump > maxJump { return .teleported(jump) }
+            let allowed = maxJump + maxSubjectSpeed * Swift.max(0, secondsSincePrevious)
+            if jump > allowed { return .teleported(jump) }
         }
 
         return nil

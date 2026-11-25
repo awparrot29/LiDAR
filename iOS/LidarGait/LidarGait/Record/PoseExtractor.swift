@@ -220,6 +220,7 @@ final class LivePoseTracker {
     private var isBusy = false
     private var lastRun: TimeInterval = 0
     private var previousCentre: SIMD3<Float>?
+    private var previousCentreTime = Date()
 
     /// Preview only — ~10 fps is plenty to confirm tracking is working, and
     /// leaves the frame budget to the encoder and depth writer.
@@ -278,15 +279,18 @@ final class LivePoseTracker {
             if let rejection = self.validator.reject(positions: pruned,
                                                      confidence: observation.confidence,
                                                      previousCentre: self.previousCentre,
+                                                     secondsSincePrevious: Float(Date().timeIntervalSince(self.previousCentreTime)),
                                                      foreground: foreground) {
                 // Don't clear previousCentre on a rejection: the real subject
                 // is probably still where they were, and forgetting them lets
-                // the next background flicker through unchallenged.
+                // the next background flicker through unchallenged. The
+                // allowance grows with time instead, so it can't lock them out.
                 completion(Result(points: [:], rejection: rejection))
                 return
             }
 
             self.previousCentre = self.validator.centre(of: pruned)
+            self.previousCentreTime = Date()
             // Only draw the joints that survived, so the overlay shows what
             // is actually being measured.
             let drawn = observation.imagePoints.filter { pruned[$0.key] != nil }

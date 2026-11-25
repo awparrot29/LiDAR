@@ -165,6 +165,39 @@ func testManifestWithoutTrackedCount() throws {
     check(m.depthScale == 1 && !m.hasBackground && m.depthMapping == .rotate90CW, "earliest manifest takes defaults")
 }
 
+// MARK: - Teleport check
+
+/// A plausible standing adult, 2 m from the camera.
+func standingSkeleton(at offset: SIMD3<Float>) -> [Joint: SIMD3<Float>] {
+    let p: [Joint: SIMD3<Float>] = [
+        .leftShoulder: [-0.20, -0.45, 2.0], .rightShoulder: [0.20, -0.45, 2.0],
+        .leftElbow: [-0.25, -0.18, 2.0],    .rightElbow: [0.25, -0.18, 2.0],
+        .leftWrist: [-0.27, 0.05, 2.0],     .rightWrist: [0.27, 0.05, 2.0],
+        .leftHip: [-0.12, 0.05, 2.0],       .rightHip: [0.12, 0.05, 2.0],
+        .leftKnee: [-0.12, 0.47, 2.0],      .rightKnee: [0.12, 0.47, 2.0],
+        .leftAnkle: [-0.12, 0.87, 2.0],     .rightAnkle: [0.12, 0.87, 2.0]]
+    return p.mapValues { $0 + offset }
+}
+
+func testTeleportCannotLockOut() {
+    let v = PoseValidator()
+    let here = standingSkeleton(at: .zero)
+    check(v.reject(positions: here, confidence: 1, previousCentre: nil) == nil,
+          "the test skeleton passes the other checks")
+    let stale = v.centre(of: standingSkeleton(at: [-0.9, 0, 0.8]))
+    // 1.2 m from a reference taken one frame ago: the detector jumped.
+    if case .teleported = v.reject(positions: here, confidence: 1, previousCentre: stale,
+                                   secondsSincePrevious: 1.0 / 60) {} else {
+        check(false, "a 1.2 m jump within one frame is rejected")
+    }
+    // Same distance, but the reference is 0.2 s old: 2026-11-25's phone run
+    // rejected 209 frames in a row here and resumed only when the subject
+    // walked back near the stale spot (replay: old rule 3.6 s, new 0.2 s).
+    check(v.reject(positions: here, confidence: 1, previousCentre: stale,
+                   secondsSincePrevious: 0.2) == nil,
+          "a stale reference can't lock the subject out")
+}
+
 // MARK: - Capture check
 
 func testCaptureCheck() {
@@ -191,6 +224,7 @@ struct AppTests {
             failures.append("threw: \(error)")
         }
         testCaptureCheck()
+        testTeleportCannotLockOut()
 
         if failures.isEmpty {
             print("All \(passed) checks passed.")
