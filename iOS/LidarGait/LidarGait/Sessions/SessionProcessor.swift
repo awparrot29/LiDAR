@@ -478,9 +478,20 @@ final class SessionProcessor {
         v.isFinite ? String(format: "%.6f", v) : "nan"
     }
 
-    enum ProcessError: Error {
+    enum ProcessError: LocalizedError {
         case noVideoTrack
         case depthUnavailable
+        case noManifest
+        case alreadyProcessing
+
+        var errorDescription: String? {
+            switch self {
+            case .noVideoTrack:      return "The recording has no video track."
+            case .depthUnavailable:  return "The raw depth data for this recording is no longer on the phone, so it can't be processed again."
+            case .noManifest:        return "The recording's session.json is missing or unreadable."
+            case .alreadyProcessing: return "Another recording is being processed. Try again when it finishes."
+            }
+        }
     }
 }
 

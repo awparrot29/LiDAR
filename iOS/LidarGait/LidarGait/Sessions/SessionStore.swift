@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import UIKit
 
 /// Owns `Documents/sessions/` — enumeration, manifests, deletion.
 ///
@@ -16,6 +17,64 @@ import Combine
 final class SessionStore: ObservableObject {
 
     @Published private(set) var sessions: [Session] = []
+    /// The recording being processed right now, and what the processor is
+    /// doing, for every screen that wants to show it.
+    @Published private(set) var processingID: String?
+    @Published private(set) var processingMessage = ""
+
+    /// Turns a finished recording into CSVs: the post-hoc pose pass, then the
+    /// results saved into its manifest. One place for it, so the record
+    /// screen and the Sessions "Process recording" button behave the same.
+    ///
+    /// It takes about a minute, so it keeps the screen awake and asks iOS for
+    /// background time: a locked screen or a switch to another app used to
+    /// stop it silently, leaving the recording "unprocessed" for good.
+    /// Pass `test` to label the recording (the record screen does); the
+    /// choice is saved before processing starts, so a retry keeps it.
+    @discardableResult
+    func process(_ session: Session, test: MDSTest? = nil) async throws
+        -> (manifest: SessionManifest, outcome: GeometryResolver.Outcome?) {
+        guard processingID == nil else { throw SessionProcessor.ProcessError.alreadyProcessing }
+        guard var manifest = Self.manifest(at: session.url) else { throw SessionProcessor.ProcessError.noManifest }
+        guard FileManager.default.fileExists(atPath: session.depthBinURL.path) else {
+            throw SessionProcessor.ProcessError.depthUnavailable
+        }
+        if let test {
+            manifest.testID = test.rawValue
+            try Self.write(manifest, to: session.url)
+        }
+
+        processingID = session.id
+        processingMessage = "Starting…"
+        UIApplication.shared.isIdleTimerDisabled = true
+        var backgroundTask = UIBackgroundTaskIdentifier.invalid
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Process recording") {
+            UIApplication.shared.endBackgroundTask(backgroundTask)
+            backgroundTask = .invalid
+        }
+        defer {
+            processingID = nil
+            processingMessage = ""
+            UIApplication.shared.isIdleTimerDisabled = false
+            if backgroundTask != .invalid { UIApplication.shared.endBackgroundTask(backgroundTask) }
+            reload()
+        }
+
+        let processor = SessionProcessor()
+        _ = try await processor.process(session: session, manifest: manifest) { [weak self] progress in
+            Task { @MainActor in
+                switch progress {
+                case .pose(let frame, let total): self?.processingMessage = "Finding the body  \(frame) / \(total)"
+                case .resolvingGeometry:          self?.processingMessage = "Lining up depth…"
+                case .writing:                    self?.processingMessage = "Measuring joints…"
+                case .done:                       break
+                }
+            }
+        }
+        processor.record(into: &manifest)
+        try Self.write(manifest, to: session.url)
+        return (manifest, processor.geometryOutcome)
+    }
 
     init() {
         try? FileManager.default.createDirectory(at: Self.root, withIntermediateDirectories: true)

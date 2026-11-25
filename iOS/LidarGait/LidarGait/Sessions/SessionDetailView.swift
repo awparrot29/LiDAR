@@ -18,6 +18,11 @@ struct SessionDetailView: View {
     @State private var showDeleteConfirmation = false
     @State private var exportURL: URL?
     @State private var exportFailed: String?
+    @State private var processFailed: String?
+
+    /// The store's current copy: it changes once a "Process recording" run
+    /// finishes, while `session` is the snapshot this screen was opened with.
+    private var current: Session { store.sessions.first { $0.id == session.id } ?? session }
 
     var body: some View {
         Group {
@@ -44,10 +49,19 @@ struct SessionDetailView: View {
                 ProgressView("Loading…")
             }
         }
+        .safeAreaInset(edge: .bottom) {
+            if !current.isProcessed { processPanel }
+        }
+        .alert("Couldn't process this recording", isPresented: Binding(
+            get: { processFailed != nil }, set: { if !$0 { processFailed = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(processFailed ?? "")
+        }
         .safeAreaInset(edge: .top) {
             // The capture check's finding stays visible on every tab: the
             // charts of a recording with no usable depth look plausible.
-            if let warning = session.captureWarning {
+            if let warning = current.captureWarning {
                 Label(warning, systemImage: "exclamationmark.triangle.fill")
                     .font(.caption)
                     .foregroundStyle(.white)
@@ -66,7 +80,7 @@ struct SessionDetailView: View {
                     } label: {
                         Label("Download CSVs", systemImage: "tablecells")
                     }
-                    .disabled(!session.isProcessed)
+                    .disabled(!current.isProcessed)
 
                     Button {
                         showShare = true
@@ -106,13 +120,50 @@ struct SessionDetailView: View {
         } message: {
             Text(exportFailed ?? "")
         }
-        .task {
-            let loaded = GaitSeries.load(session: session, frameRate: session.frameRate)
-            await MainActor.run {
-                series = loaded
-                loadFailed = loaded == nil
+        .task { loadSeries() }
+    }
+
+    private func loadSeries() {
+        let loaded = GaitSeries.load(session: current, frameRate: current.frameRate)
+        series = loaded
+        loadFailed = loaded == nil
+    }
+
+    /// Shown on a recording whose processing never finished (the app was
+    /// left, the screen locked, or it failed), which used to be stuck as
+    /// "unprocessed" with no way forward.
+    private var processPanel: some View {
+        VStack(spacing: 8) {
+            if store.processingID == session.id {
+                ProgressView(store.processingMessage)
+                    .font(.callout.monospacedDigit())
+                Text("About a minute. The screen stays on; please keep the app open.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("This recording hasn't been processed yet, so there are no joints or CSVs.")
+                    .font(.callout)
+                    .multilineTextAlignment(.center)
+                Button {
+                    Task {
+                        do {
+                            try await store.process(current)
+                            loadSeries()
+                        } catch {
+                            processFailed = error.localizedDescription
+                        }
+                    }
+                } label: {
+                    Label("Process recording (\(current.test.label))", systemImage: "gearshape.2")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(store.processingID != nil)
             }
         }
+        .padding()
+        .frame(maxWidth: .infinity)
+        .background(.regularMaterial)
     }
 
     /// Bundles just the 18 analysis CSVs, which is what anyone actually wants

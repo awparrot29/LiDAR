@@ -56,8 +56,11 @@ struct SessionListView: View {
                 } else if session.isProcessed {
                     Label("\(session.resolvedFrames) tracked", systemImage: "checkmark.seal.fill")
                         .foregroundStyle(.green)
+                } else if store.processingID == session.id {
+                    Label("processing…", systemImage: "gearshape.2").foregroundStyle(.blue)
                 } else {
-                    Label("unprocessed", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                    Label("not processed: open to process", systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.orange)
                 }
             }
             .font(.caption)

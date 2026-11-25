@@ -8,7 +8,10 @@ struct RecordView: View {
     @EnvironmentObject private var store: SessionStore
     @StateObject private var coordinator = ARSessionCoordinator()
 
-    @State private var processing: ProcessingState = .idle
+    /// True between tapping stop and the recording being written to disk;
+    /// processing itself is tracked by the store (store.processingID).
+    @State private var isFinishing = false
+    @State private var result: RecordingResult?
     @State private var showCalibration = false
     @AppStorage("depthScale") private var depthScale: Double = 1.0
     @AppStorage("maxSubjectDistance") private var maxSubjectDistance: Double = 5.0
@@ -19,13 +22,23 @@ struct RecordView: View {
 
     private var selectedTest: MDSTest { MDSTest(rawValue: testID) ?? .gait }
 
-    enum ProcessingState: Equatable {
-        case idle
-        case running(String)
+    /// Tapping in to see "unprocessed" with no explanation is what this
+    /// replaces: every recording now ends with a plain statement of how it went.
+    enum RecordingResult: Identifiable {
+        case saved(tracked: Int, frames: Int, test: MDSTest)
         case failed(String)
-
-        var isRunning: Bool { if case .running = self { return true }; return false }
+        var id: String {
+            switch self {
+            case .saved(let t, let f, _): return "saved-\(t)-\(f)"
+            case .failed(let m):          return "failed-\(m)"
+            }
+        }
     }
+
+    /// Opens the Sessions tab; set by ContentView.
+    var showSessions: () -> Void = {}
+
+    private var isBusy: Bool { isFinishing || store.processingID != nil }
 
     var body: some View {
         ZStack {
@@ -56,13 +69,19 @@ struct RecordView: View {
             .padding()
 
             if coordinator.backgroundState.isCapturing {
-                stageBanner("Hold still — capturing the empty scene.\nMake sure nobody is in frame.")
-            } else if !coordinator.backgroundState.isReady && !coordinator.isRecording {
-                stageBanner("Step 1: aim at the empty scene and tap the dashed square.\nStep 2: have the subject step in, then record.")
+                stageBanner("Hold still — capturing the empty room.\nMake sure nobody is in frame.")
+            } else if coordinator.isRecording {
+                stageBanner("Recording. Tap the red button again when the walk is done.")
+            } else if !coordinator.backgroundState.isReady {
+                stageBanner("Step 1: put the phone where it will stay, aim at the empty room, and tap the dashed square.\nStep 2: have the person step in, then tap the red button to record.")
+            } else {
+                stageBanner("Ready. Keep the phone where it is, have the person step in, then tap the red button to record.")
             }
 
-            if case .running(let message) = processing {
-                processingOverlay(message)
+            if isFinishing {
+                processingOverlay("Saving the recording…")
+            } else if store.processingID != nil {
+                processingOverlay(store.processingMessage)
             }
         }
         .onAppear {
@@ -74,12 +93,15 @@ struct RecordView: View {
         .onDisappear { coordinator.stop() }
         .onChange(of: depthScale) { _, new in coordinator.depthScale = Float(new) }
         .onChange(of: maxSubjectDistance) { _, new in coordinator.maxSubjectDistance = Float(new) }
-        .alert("Check this recording", isPresented: Binding(
-            get: { captureWarning != nil },
-            set: { if !$0 { captureWarning = nil } })) {
-            Button("OK", role: .cancel) {}
+        // Leaving mid-processing is what used to strand recordings.
+        .toolbar(isBusy ? .hidden : .visible, for: .tabBar)
+        .alert(resultTitle, isPresented: Binding(
+            get: { result != nil },
+            set: { if !$0 { result = nil } })) {
+            Button("View in Sessions") { result = nil; showSessions() }
+            Button("Record another", role: .cancel) { result = nil }
         } message: {
-            Text(captureWarning ?? "")
+            Text(resultMessage)
         }
         .sheet(isPresented: $showCalibration) {
             CalibrationView(coordinator: coordinator,
@@ -176,7 +198,7 @@ struct RecordView: View {
                 .padding(.vertical, 8)
                 .background(.black.opacity(0.55), in: Capsule())
         }
-        .disabled(coordinator.isRecording || processing.isRunning)
+        .disabled(coordinator.isRecording || isBusy)
         .opacity(coordinator.isRecording ? 0.4 : 1)
         .padding(.bottom, 8)
     }
@@ -192,7 +214,7 @@ struct RecordView: View {
                     .frame(width: 52, height: 52)
                     .background(.black.opacity(0.55), in: Circle())
             }
-            .disabled(coordinator.isRecording || processing.isRunning)
+            .disabled(coordinator.isRecording || isBusy)
             .opacity(coordinator.isRecording ? 0.3 : 1)
 
             Spacer()
@@ -206,7 +228,7 @@ struct RecordView: View {
                                height: coordinator.isRecording ? 32 : 62)
                 }
             }
-            .disabled(!coordinator.isLiDARAvailable || processing.isRunning)
+            .disabled(!coordinator.isLiDARAvailable || isBusy)
             .animation(.easeInOut(duration: 0.2), value: coordinator.isRecording)
 
             Spacer()
@@ -223,7 +245,7 @@ struct RecordView: View {
                     .frame(width: 52, height: 52)
                     .background(.black.opacity(0.55), in: Circle())
             }
-            .disabled(coordinator.isRecording || processing.isRunning
+            .disabled(coordinator.isRecording || isBusy
                       || coordinator.backgroundState.isCapturing)
             .opacity(coordinator.isRecording ? 0.3 : 1)
         }
@@ -254,7 +276,7 @@ struct RecordView: View {
                 Text(message)
                     .font(.callout.monospacedDigit())
                     .foregroundStyle(.white)
-                Text("Extracting joints from the recording.\nKeep the app open.")
+                Text("Measuring the joints in the recording. This takes about a minute.\nThe screen stays on; please keep the app open.")
                     .font(.caption)
                     .multilineTextAlignment(.center)
                     .foregroundStyle(.white.opacity(0.7))
@@ -275,54 +297,55 @@ struct RecordView: View {
     /// Stop, then run the post-hoc pose pass. This is where the CSVs get
     /// written — nothing analytical happens during the walk itself.
     private func finishRecording() async {
-        processing = .running("Finishing recording…")
-        guard let session = await coordinator.stopRecording() else {
-            processing = .failed("Recording failed")
+        isFinishing = true
+        let session = await coordinator.stopRecording()
+        isFinishing = false
+        guard let session else {
+            result = .failed("The recording couldn't be saved.")
             return
         }
-        guard var manifest = SessionStore.manifest(at: session.url) else {
-            processing = .failed("No manifest")
-            return
-        }
-        // Which MDS-UPDRS item this was. Saved before processing so the CSVs
-        // are named for it (3.9_left_knee.csv), as the web app names them.
-        manifest.testID = selectedTest.rawValue
-
         do {
-            let processor = SessionProcessor()
-            _ = try await processor.process(session: session, manifest: manifest) { progress in
-                Task { @MainActor in
-                    switch progress {
-                    case .pose(let frame, let total):
-                        processing = .running("Detecting joints  \(frame)/\(total)")
-                    case .resolvingGeometry:
-                        processing = .running("Aligning depth…")
-                    case .writing:
-                        processing = .running("Writing CSVs…")
-                    case .done:
-                        break
-                    }
-                }
-            }
-            var updated = manifest
-            processor.record(into: &updated)
+            // The test choice is saved first, so the files are named for it
+            // (3.9_left_knee.csv) and a retry from Sessions keeps it.
+            let done = try await store.process(session, test: selectedTest)
             // Only adopt a measurement we actually believe for the live
             // overlay; a fallback guess shouldn't become sticky.
-            if let outcome = processor.geometryOutcome, outcome.isConfident {
+            if let outcome = done.outcome, outcome.isConfident {
                 depthMappingRaw = outcome.mapping.rawValue
                 coordinator.depthMapping = outcome.mapping
             }
-            try SessionStore.write(updated, to: session.url)
+            captureWarning = done.manifest.captureWarning
+            result = .saved(tracked: done.manifest.resolvedFrames,
+                            frames: done.manifest.frameCount, test: done.manifest.test)
+        } catch {
+            result = .failed(error.localizedDescription)
+        }
+    }
+
+    private var resultTitle: String {
+        switch result {
+        case .saved(let tracked, _, _): return tracked == 0 ? "No body found" : "Recording saved"
+        case .failed:                   return "Couldn't finish processing"
+        case nil:                       return ""
+        }
+    }
+
+    private var resultMessage: String {
+        switch result {
+        case .saved(let tracked, let frames, let test):
+            var text = tracked == 0
+                ? "\(test.label): the person wasn't tracked in any frame. Open it in Sessions to see why."
+                : "\(test.label): the person was tracked in \(tracked) of \(frames) frames."
             // A recording with no usable depth looks perfect on screen: the
             // skeleton comes from the camera image. Say so now, while the
-            // subject is still there to record again.
-            captureWarning = updated.captureWarning
-        } catch {
-            processing = .failed(error.localizedDescription)
+            // person is still there to record again.
+            if let warning = captureWarning { text += "\n\n⚠️ " + warning }
+            return text
+        case .failed(let message):
+            return message + "\n\nThe recording itself is saved. Open it in Sessions and tap Process recording to try again."
+        case nil:
+            return ""
         }
-
-        store.reload()
-        processing = .idle
     }
 }
 
