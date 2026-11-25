@@ -9,16 +9,19 @@ struct ContentView: View {
     var body: some View {
         TabView(selection: $tab) {
             RecordView(showSessions: { tab = 1 })
-                .environmentObject(store)
                 .tabItem { Label("Record", systemImage: "record.circle") }
                 .tag(0)
 
             NavigationStack {
                 SessionListView()
-                    .environmentObject(store)
             }
             .tabItem { Label("Sessions", systemImage: "list.bullet.rectangle") }
             .tag(1)
         }
+        // Attached above the NavigationStack, not to the list inside it:
+        // screens the stack pushes (SessionDetailView) take their environment
+        // from the stack, so a store attached to the list never reached them
+        // and reading it crashed (2026-11-25, opening an unprocessed session).
+        .environmentObject(store)
     }
 }

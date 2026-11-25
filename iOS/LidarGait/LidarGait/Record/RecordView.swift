@@ -263,7 +263,7 @@ struct RecordView: View {
                 .foregroundStyle(.white)
                 .padding(10)
                 .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
-                .padding(.bottom, 110)
+                .padding(.bottom, 170)   // clears the record button and the test picker above it
         }
         .allowsHitTesting(false)
     }

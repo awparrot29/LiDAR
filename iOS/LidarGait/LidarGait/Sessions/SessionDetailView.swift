@@ -34,6 +34,11 @@ struct SessionDetailView: View {
                         .tabItem { Label("Stick figure", systemImage: "figure.walk") }
                     chartsTab(series)
                         .tabItem { Label("Charts", systemImage: "chart.xyaxis.line") }
+                    // Always there, not only when loading fails: a recording
+                    // with zero tracked frames opens to an empty stick figure,
+                    // and this is where it says why (and the capture check).
+                    DiagnosticsView(session: current)
+                        .tabItem { Label("Diagnosis", systemImage: "stethoscope") }
                 }
             } else if loadFailed {
                 // The video is still worth showing: when the joint pass comes
