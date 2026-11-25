@@ -285,7 +285,7 @@ final class SessionProcessor {
 
         // 4. Write CSVs.
         try writeCSVs(session: session, positions: positions, angles: angles,
-                      visionPositions: visionPositions)
+                      visionPositions: visionPositions, frameRate: manifest.frameRate)
         try writeLandmarks2D(session: session, observations: observations)
 
         // The raw capture buffers have served their purpose; the PNGs remain
@@ -338,30 +338,46 @@ final class SessionProcessor {
 
     // MARK: - CSV output
 
-    /// Writes the same 18 files the web app writes, with the same names, into
-    /// `<session>/data/`. Values are `%s`-style plain decimals so numpy and
-    /// pandas read them back unchanged.
+    /// Writes the same 18 files the web app writes, in the web app's current
+    /// format (motion-analysis/csvout.py, 2026-10-04), into `<session>/data/`:
+    ///
+    /// * names carry the test: `3.10_left_knee.csv`, `3.10_left_knee_angle.csv`
+    /// * a header row with units, and `time_s` leading every file:
+    ///   `time_s,x_m,y_m,z_m` / `time_s,angle_deg`
+    /// * time is frame index / frame rate, `%.5f`, as csvout.write does
+    ///
+    /// Readers therefore need `skiprows=1, usecols=(1, 2, 3)`, exactly as for
+    /// the web app's own output. Missing measurements stay `nan`.
     private func writeCSVs(session: Session,
                            positions: [Joint: [SIMD3<Float>]],
                            angles: [Joint: [Float]],
-                           visionPositions: [Joint: [SIMD3<Float>]]) throws {
+                           visionPositions: [Joint: [SIMD3<Float>]],
+                           frameRate: Double) throws {
         let dir = session.dataDir
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let fm = FileManager.default
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let fps = frameRate > 0 ? frameRate : 60
+        func time(_ i: Int) -> String { String(format: "%.5f", Double(i) / fps) }
 
         for joint in Joint.allCases {
-            let rows = (positions[joint] ?? []).map { p in
-                "\(fmt(p.x)),\(fmt(p.y)),\(fmt(p.z))"
+            let rows = (positions[joint] ?? []).enumerated().map { i, p in
+                "\(time(i)),\(fmt(p.x)),\(fmt(p.y)),\(fmt(p.z))"
             }
-            try rows.joined(separator: "\n")
-                .write(to: dir.appendingPathComponent("\(joint.csvName).csv"),
+            try (["time_s,x_m,y_m,z_m"] + rows).joined(separator: "\n")
+                .write(to: dir.appendingPathComponent("\(joint.fileStem).csv"),
                        atomically: true, encoding: .utf8)
+            // Reprocessing an old session: one copy per joint, not two formats side by side.
+            try? fm.removeItem(at: dir.appendingPathComponent("\(joint.csvName).csv"))
         }
 
         for spec in AngleJoint.all {
-            let rows = (angles[spec.vertex] ?? []).map { fmt($0) }
-            try rows.joined(separator: "\n")
-                .write(to: dir.appendingPathComponent("\(spec.csvName).csv"),
+            let rows = (angles[spec.vertex] ?? []).enumerated().map { i, v in
+                "\(time(i)),\(fmt(v))"
+            }
+            try (["time_s,angle_deg"] + rows).joined(separator: "\n")
+                .write(to: dir.appendingPathComponent("\(spec.fileStem).csv"),
                        atomically: true, encoding: .utf8)
+            try? fm.removeItem(at: dir.appendingPathComponent("\(spec.csvName).csv"))
         }
 
         // Our own additions, ignored by the Python pipeline.
@@ -482,24 +498,20 @@ extension GaitSeries {
         var frameCount = 0
 
         for joint in Joint.allCases {
-            let url = session.dataDir.appendingPathComponent("\(joint.csvName).csv")
-            guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
-            let rows = text.split(separator: "\n").map { line -> SIMD3<Float> in
-                let parts = line.split(separator: ",", omittingEmptySubsequences: false)
-                guard parts.count >= 3 else { return SIMD3<Float>(repeating: .nan) }
-                return SIMD3<Float>(Float(parts[0]) ?? .nan,
-                                    Float(parts[1]) ?? .nan,
-                                    Float(parts[2]) ?? .nan)
+            guard let rows = readColumns(session, stem: joint.fileStem, legacy: joint.csvName)
+            else { return nil }
+            positions[joint] = rows.map { c in
+                SIMD3<Float>(c.count > 0 ? c[0] : .nan,
+                             c.count > 1 ? c[1] : .nan,
+                             c.count > 2 ? c[2] : .nan)
             }
-            positions[joint] = rows
             frameCount = Swift.max(frameCount, rows.count)
         }
 
         var angles: [Joint: [Float]] = [:]
         for spec in AngleJoint.all {
-            let url = session.dataDir.appendingPathComponent("\(spec.csvName).csv")
-            let text = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
-            angles[spec.vertex] = text.split(separator: "\n").map { Float($0) ?? .nan }
+            let rows = readColumns(session, stem: spec.fileStem, legacy: spec.csvName) ?? []
+            angles[spec.vertex] = rows.map { $0.first ?? .nan }
         }
 
         var detrended: [Joint: [Float]] = [:]
@@ -510,5 +522,31 @@ extension GaitSeries {
         guard frameCount > 0 else { return nil }
         return GaitSeries(positions: positions, angles: angles, detrendedZ: detrended,
                           frameCount: frameCount, frameRate: frameRate)
+    }
+
+    /// The value columns of one output CSV, one array per row, in either format:
+    /// current (`3.10_left_knee.csv`, header, `time_s` first, which is dropped)
+    /// or pre-2026-10-04 (`left knee.csv`, no header, values only), so sessions
+    /// recorded before the switch still open without reprocessing.
+    private static func readColumns(_ session: Session, stem: String,
+                                    legacy: String) -> [[Float]]? {
+        let dir = session.dataDir
+        let text: String
+        var current = true
+        if let t = try? String(contentsOf: dir.appendingPathComponent("\(stem).csv"), encoding: .utf8) {
+            text = t
+        } else if let t = try? String(contentsOf: dir.appendingPathComponent("\(legacy).csv"), encoding: .utf8) {
+            text = t
+            current = false
+        } else {
+            return nil
+        }
+        var lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        if lines.last?.isEmpty == true { lines.removeLast() }
+        if current, let first = lines.first, first.hasPrefix("time_s") { lines.removeFirst() }
+        return lines.map { line in
+            let parts = line.split(separator: ",", omittingEmptySubsequences: false)
+            return parts.dropFirst(current ? 1 : 0).map { Float($0) ?? .nan }
+        }
     }
 }

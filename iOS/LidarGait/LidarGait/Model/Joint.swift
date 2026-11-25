@@ -13,8 +13,22 @@ enum Joint: String, CaseIterable, Codable, Hashable {
     case leftKnee, rightKnee
     case leftAnkle, rightAnkle
 
-    /// Filename stem used by the web app (`charts/<folder>/data/<csvName>.csv`).
-    /// Don't "tidy" these into camelCase — downstream Python globs on them.
+    /// The MDS-UPDRS item this app records: 3.10 Gait. The web app prefixes
+    /// every output file with the test it was run for (csvout.py, 2026-10-04).
+    static let testID = "3.10"
+
+    /// Output CSV stem, spelled by the web app's csvout.stem rules:
+    /// `3.10_left_knee`. Test prefix, underscores instead of spaces.
+    var fileStem: String { Joint.stem(csvName) }
+
+    static func stem(_ name: String) -> String {
+        "\(testID)_" + name.replacingOccurrences(of: " ", with: "_")
+    }
+
+    /// The joint's name as the web app spells it, and the filename stem the
+    /// web app used before 2026-10-04 (`left knee.csv`). Still used inside
+    /// joints.csv and to read sessions processed before the switch.
+    /// Don't "tidy" these into camelCase — downstream Python matches on them.
     var csvName: String {
         switch self {
         case .leftShoulder:  return "left shoulder"
@@ -75,8 +89,10 @@ struct AngleJoint: Identifiable, Hashable {
     let c: Joint
 
     var id: Joint { vertex }
-    /// Matches the web app's `f'{input1} angle.csv'`.
+    /// Pre-2026-10-04 name, `left knee angle` — read-back of old sessions only.
     var csvName: String { "\(vertex.csvName) angle" }
+    /// Matches the web app's csvout.write_angle: `3.10_left_knee_angle`.
+    var fileStem: String { Joint.stem(csvName) }
     var displayName: String { vertex.csvName.capitalized }
 
     static let all: [AngleJoint] = [
