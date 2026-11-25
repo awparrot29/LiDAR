@@ -18,7 +18,11 @@ def expect(ok, what):
     if not ok:
         problems.append(what)
 
-expect(m["resolvedFrames"] >= 700, f"tracked frames >= 700 of 716 (got {m['resolvedFrames']})")
+# 680, not 700: since joints come from Apple's 2D detector (2026-11-25) the
+# frames where the subject is partly out of view (8.4-8.7 s, the last ~0.5 s)
+# have too few joints to count. The 3D model used to guess those joints from
+# its body model; the 2D detector reports only what it sees (689 tracked).
+expect(m["resolvedFrames"] >= 680, f"tracked frames >= 680 of 716 (got {m['resolvedFrames']})")
 expect(m["depthMapping"] == "rotate90CW" and not m["depthMappingUsedFallback"],
        f"depth rotation measured as rotate90CW, no fallback (got {m['depthMapping']})")
 expect(m["depthMappingCorrelation"] > 0.9, f"depth alignment correlation > 0.9 (got {m['depthMappingCorrelation']:.3f})")

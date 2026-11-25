@@ -110,6 +110,19 @@ struct FrameGeometry {
              + Swift.min(Swift.max(u, 0), depthWidth - 1)
     }
 
+    /// Camera-frame metres for a normalized landmark at depth `z`, from its
+    /// exact position. Not from `pixel(for:)`: that rounds to the depth grid,
+    /// 192 px across, so 1 px is 6-14 mm at walking distances, and Vision's
+    /// half-pixel-per-frame drift became a stop-start staircase of full-pixel
+    /// steps. That rounding was most of the stick figure's fine trembling
+    /// (sideways tremble 8.9 -> 5.0 mm median on 2026-11-25_14-21-09).
+    /// Depth is still *sampled* on the grid; only x and y keep their precision.
+    func unproject(_ point: CGPoint, z: Float) -> SIMD3<Float> {
+        let px = Float(point.x) * Float(width)
+        let py = Float(point.y) * Float(height)
+        return SIMD3<Float>((px - cx) * z / fx, (py - cy) * z / fy, z)
+    }
+
     /// Upright-frame pixel for a normalized landmark.
     func pixel(for point: CGPoint) -> (x: Int, y: Int) {
         let px = Int((Double(point.x) * Double(width)).rounded())

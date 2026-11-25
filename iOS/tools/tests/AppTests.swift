@@ -198,6 +198,24 @@ func testTeleportCannotLockOut() {
           "a stale reference can't lock the subject out")
 }
 
+// MARK: - Joint positions keep sub-pixel precision
+
+func testUnprojectIsSubPixel() {
+    var m = SessionManifest(id: "t", startedAt: Date(), duration: 1, frameCount: 1, frameRate: 60,
+                            depthWidth: 256, depthHeight: 192, rgbWidth: 1920, rgbHeight: 1440,
+                            fx: 1338, fy: 1338, cx: 960, cy: 720, processedAt: nil)
+    m.depthMapping = .rotate90CW
+    let g = FrameGeometry(manifest: m)
+    // Two landmarks a third of a depth pixel apart, at 2 m.
+    let a = g.unproject(CGPoint(x: 0.5, y: 0.5), z: 2)
+    let b = g.unproject(CGPoint(x: 0.5 + 1.0 / (3 * Double(g.width)), y: 0.5), z: 2)
+    let step = abs(b.x - a.x) * 1000
+    // Rounded to the grid these were 0 mm apart or a whole pixel (~11 mm):
+    // the stop-start staircase that made the figure tremble (2026-11-25).
+    check(step > 2 && step < 6, "a third of a pixel moves the joint ~4 mm, not 0 or 11 (got \(step) mm)")
+    check(near(a.z, 2), "depth is passed through")
+}
+
 // MARK: - Capture check
 
 func testCaptureCheck() {
@@ -225,6 +243,7 @@ struct AppTests {
         }
         testCaptureCheck()
         testTeleportCannotLockOut()
+        testUnprojectIsSubPixel()
 
         if failures.isEmpty {
             print("All \(passed) checks passed.")

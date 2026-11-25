@@ -31,6 +31,21 @@ final class PoseExtractor {
     }
 
     private let request = VNDetectHumanBodyPose3DRequest()
+    /// Apple's 2D body detector, which reads the joints off the image. The 3D
+    /// request's points are a fitted body model projected back onto the
+    /// image: they sat just outside the legs (depth then read the floor
+    /// behind) and flipped between a facing and a side-on body every few
+    /// frames, which made the stick figure tremble. The 3D request is kept
+    /// for Vision's own distance estimate (hints, geometry check).
+    private let request2D = VNDetectHumanBodyPoseRequest()
+
+    static let jointNames2D: [Joint: VNHumanBodyPoseObservation.JointName] = [
+        .leftShoulder: .leftShoulder, .rightShoulder: .rightShoulder,
+        .leftElbow: .leftElbow, .rightElbow: .rightElbow,
+        .leftWrist: .leftWrist, .rightWrist: .rightWrist,
+        .leftHip: .leftHip, .rightHip: .rightHip,
+        .leftKnee: .leftKnee, .rightKnee: .rightKnee,
+        .leftAnkle: .leftAnkle, .rightAnkle: .rightAnkle]
 
     /// Runs the request against one pixel buffer. Synchronous; call it off
     /// the main thread.
@@ -44,7 +59,7 @@ final class PoseExtractor {
         let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer,
                                             orientation: orientation,
                                             options: [:])
-        try handler.perform([request])
+        try handler.perform([request, request2D])
 
         guard let observation = request.results?.max(by: { $0.confidence < $1.confidence })
         else { return nil }
@@ -64,10 +79,46 @@ final class PoseExtractor {
             }
         }
 
+        // Image points from the 2D detector, joint by joint (the 3D model's
+        // point stays where the 2D detector isn't confident). With more than
+        // one person in view, use the 2D body that lines up with the 3D one,
+        // so two people's joints are never mixed into one skeleton.
+        if let body2D = Self.matching2DBody(request2D.results ?? [], to: imagePoints),
+           let points = try? body2D.recognizedPoints(.all) {
+            for (joint, name) in Self.jointNames2D {
+                if let p = points[name], p.confidence > 0.1 {
+                    imagePoints[joint] = CGPoint(x: p.location.x, y: 1 - p.location.y)
+                }
+            }
+        }
+
         guard !imagePoints.isEmpty else { return nil }
         return Observation(imagePoints: imagePoints,
                            visionCameraRelative: cameraRelative,
                            confidence: observation.confidence)
+    }
+
+    /// The 2D body nearest the 3D observation's points (median distance over
+    /// shared joints). No distance cut-off: the 3D points are the unreliable
+    /// ones, and a 0.2 cut-off rejected the 2D body in exactly the frames where
+    /// the 3D model had flipped, putting the trembling back (worst-5% tremble
+    /// 21.0 vs 17.6 mm on 2026-11-25_14-21-09). With one person it is simply
+    /// that person; with several it picks the one the 3D request tracked.
+    static func matching2DBody(_ bodies: [VNHumanBodyPoseObservation],
+                               to points3D: [Joint: CGPoint]) -> VNHumanBodyPoseObservation? {
+        var best: (body: VNHumanBodyPoseObservation, distance: CGFloat)?
+        for body in bodies {
+            guard let points = try? body.recognizedPoints(.all) else { continue }
+            var distances: [CGFloat] = []
+            for (joint, name) in jointNames2D {
+                guard let p = points[name], p.confidence > 0.1, let q = points3D[joint] else { continue }
+                distances.append(hypot(p.location.x - q.x, (1 - p.location.y) - q.y))
+            }
+            guard !distances.isEmpty else { continue }
+            let median = distances.sorted()[distances.count / 2]
+            if best == nil || median < best!.distance { best = (body, median) }
+        }
+        return best?.body
     }
 
     /// ARKit's `capturedImage` is always in the sensor's native landscape
@@ -116,11 +167,7 @@ final class PoseExtractor {
             // x and y stay on Vision's landmark even when the depth had to be
             // read a pixel or two away: the relocation exists to find a valid
             // distance, not to second-guess where the joint is.
-            let (px, py) = geometry.pixel(for: point)
-            let z = metres * depthScale
-            out[joint] = SIMD3<Float>((Float(px) - geometry.cx) * z / geometry.fx,
-                                      (Float(py) - geometry.cy) * z / geometry.fy,
-                                      z)
+            out[joint] = geometry.unproject(point, z: metres * depthScale)
         }
         return out
     }
@@ -170,10 +217,7 @@ final class PoseExtractor {
                                            preferring: bodyDepth / depthScale) {
                 let z = metres * depthScale
                 if abs(z - bodyDepth) <= dropBeyond {
-                    let (px, py) = geometry.pixel(for: point)
-                    positions[joint] = SIMD3<Float>((Float(px) - geometry.cx) * z / geometry.fx,
-                                                    (Float(py) - geometry.cy) * z / geometry.fy,
-                                                    z)
+                    positions[joint] = geometry.unproject(point, z: z)
                     continue
                 }
             }
