@@ -50,6 +50,47 @@ final class SessionProcessor {
     private(set) var relocatedSamples = 0
     private(set) var prunedJointCount = 0
     private(set) var prunedJointsByName: [String: Int] = [:]
+    /// Capture check: share of depth pixels the sensor marked usable
+    /// (depth > 0 and confidence > 0) across the recording. Nil when the
+    /// recording has no confidence data to judge by.
+    private(set) var confidenceUsable: Double?
+
+    /// The web app's experience (iPhone hand recordings, Aug 2026): 2 of 3
+    /// came out with confidence 100% zero and depth 2.4-3.7x too far, and
+    /// looked perfect on screen because the skeleton comes from the camera
+    /// image. Below this share of usable depth, warn instead of trusting it.
+    /// Healthy walks measure well above it (see iOS/tools/tests).
+    static let minimumConfidenceUsable = 0.25
+
+    static func captureWarning(confidenceUsable: Double?) -> String? {
+        guard let usable = confidenceUsable, usable < minimumConfidenceUsable else { return nil }
+        return String(format: "Only %.0f%% of the depth readings were usable (the sensor marked the rest "
+                      + "as unreliable). The video can look fine while the distances are wrong. "
+                      + "Record this test again: check nothing covers the camera and LiDAR, and give "
+                      + "the camera a few seconds before recording.", usable * 100)
+    }
+
+    /// Writes this run's results and diagnostics into the session manifest,
+    /// the same way for the phone (RecordView) and the Mac runner.
+    func record(into manifest: inout SessionManifest) {
+        manifest.processedAt = Date()
+        manifest.resolvedFrames = resolvedFrameCount
+        manifest.resolvedFramesCounted = nil
+        manifest.rejectionSummary = rejectionSummary
+        manifest.impossibleSamples = impossibleSamples
+        manifest.gapSamples = gapSampleCount
+        manifest.prunedJoints = prunedJointCount
+        manifest.relocatedSamples = relocatedSamples
+        manifest.prunedJointsByName = prunedJointsByName
+        manifest.confidenceUsable = confidenceUsable
+        manifest.captureWarning = Self.captureWarning(confidenceUsable: confidenceUsable)
+        if let outcome = geometryOutcome {
+            manifest.depthMapping = outcome.mapping
+            manifest.depthMappingCorrelation = outcome.correlation
+            manifest.depthMappingPlausibility = outcome.plausibility
+            manifest.depthMappingUsedFallback = outcome.usedFallback
+        }
+    }
 
     /// Rejection reasons by kind, most common first. Persisted with the
     /// session so an empty recording explains itself instead of just looking
@@ -165,6 +206,8 @@ final class SessionProcessor {
         var lastGood: [Joint: SIMD3<Float>] = [:]
         var previousCentre: SIMD3<Float>?
         var rejected = 0
+        var usablePixels = 0
+        var measuredPixels = 0
         var resolvedFrames = 0
         var gapSamples = 0
         var prunedJoints: [Joint: Int] = [:]
@@ -179,6 +222,12 @@ final class SessionProcessor {
 
         for i in 0..<observations.count {
             let frame = try depths.frame(at: i)
+            if let frame, frame.confidenceMeasured {
+                for k in 0..<frame.depth.count where frame.depth[k] > 0 && frame.confidence[k] > 0 {
+                    usablePixels += 1
+                }
+                measuredPixels += frame.depth.count
+            }
 
             // Fuse the whole skeleton first, then judge it as a unit. A
             // background false positive has to be rejected wholesale — half
@@ -261,6 +310,7 @@ final class SessionProcessor {
 
         rejectedFrameCount = rejected
         resolvedFrameCount = resolvedFrames
+        confidenceUsable = measuredPixels > 0 ? Double(usablePixels) / Double(measuredPixels) : nil
         impossibleSamples = motionGate.rejectedSamples
         gapSampleCount = gapSamples
         relocatedSamples = relocated
@@ -282,7 +332,8 @@ final class SessionProcessor {
 
         // 4. Write CSVs.
         try writeCSVs(session: session, positions: positions, angles: angles,
-                      visionPositions: visionPositions, frameRate: manifest.frameRate)
+                      visionPositions: visionPositions, frameRate: manifest.frameRate,
+                      test: manifest.test)
         try writeLandmarks2D(session: session, observations: observations)
 
         // The raw capture buffers have served their purpose; the PNGs remain
@@ -338,18 +389,20 @@ final class SessionProcessor {
     /// Writes the same 18 files the web app writes, in the web app's current
     /// format (motion-analysis/csvout.py, 2026-10-04), into `<session>/data/`:
     ///
-    /// * names carry the test: `3.10_left_knee.csv`, `3.10_left_knee_angle.csv`
+    /// * names carry the test: `3.10_left_knee.csv`, `3.9_left_knee_angle.csv`
     /// * a header row with units, and `time_s` leading every file:
     ///   `time_s,x_m,y_m,z_m` / `time_s,angle_deg`
     /// * time is frame index / frame rate, `%.5f`, as csvout.write does
     ///
     /// Readers therefore need `skiprows=1, usecols=(1, 2, 3)`, exactly as for
     /// the web app's own output. Missing measurements stay `nan`.
-    private func writeCSVs(session: Session,
+    /// Internal rather than private so iOS/tools/tests can round-trip it.
+    func writeCSVs(session: Session,
                            positions: [Joint: [SIMD3<Float>]],
                            angles: [Joint: [Float]],
                            visionPositions: [Joint: [SIMD3<Float>]],
-                           frameRate: Double) throws {
+                           frameRate: Double,
+                           test: MDSTest) throws {
         let dir = session.dataDir
         let fm = FileManager.default
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -361,7 +414,7 @@ final class SessionProcessor {
                 "\(time(i)),\(fmt(p.x)),\(fmt(p.y)),\(fmt(p.z))"
             }
             try (["time_s,x_m,y_m,z_m"] + rows).joined(separator: "\n")
-                .write(to: dir.appendingPathComponent("\(joint.fileStem).csv"),
+                .write(to: dir.appendingPathComponent("\(joint.fileStem(test)).csv"),
                        atomically: true, encoding: .utf8)
             // Reprocessing an old session: one copy per joint, not two formats side by side.
             try? fm.removeItem(at: dir.appendingPathComponent("\(joint.csvName).csv"))
@@ -372,7 +425,7 @@ final class SessionProcessor {
                 "\(time(i)),\(fmt(v))"
             }
             try (["time_s,angle_deg"] + rows).joined(separator: "\n")
-                .write(to: dir.appendingPathComponent("\(spec.fileStem).csv"),
+                .write(to: dir.appendingPathComponent("\(spec.fileStem(test)).csv"),
                        atomically: true, encoding: .utf8)
             try? fm.removeItem(at: dir.appendingPathComponent("\(spec.csvName).csv"))
         }
@@ -438,6 +491,9 @@ final class DepthReader {
     struct FrameData {
         let depth: [UInt16]
         let confidence: [UInt8]
+        /// False when there was no confidence data and every pixel was
+        /// assumed trusted; the capture check must not count those.
+        var confidenceMeasured = true
 
         /// Depth in metres at an upright-frame pixel, or nil when the LiDAR
         /// didn't trust that sample. pipelandmark.py's rule: confidence > 0.
@@ -475,10 +531,12 @@ final class DepthReader {
 
         let depth = dData.withUnsafeBytes { Array($0.bindMemory(to: UInt16.self)) }
         var confidence = [UInt8](repeating: 2, count: pixels)
+        var measured = false
         if let cData = try confidenceHandle?.read(upToCount: pixels), cData.count == pixels {
             confidence = [UInt8](cData)
+            measured = true
         }
-        return FrameData(depth: depth, confidence: confidence)
+        return FrameData(depth: depth, confidence: confidence, confidenceMeasured: measured)
     }
 }
 
@@ -495,7 +553,7 @@ extension GaitSeries {
         var frameCount = 0
 
         for joint in Joint.allCases {
-            guard let rows = readColumns(session, stem: joint.fileStem, legacy: joint.csvName)
+            guard let rows = readColumns(session, stem: joint.fileStem(session.test), legacy: joint.csvName)
             else { return nil }
             positions[joint] = rows.map { c in
                 SIMD3<Float>(c.count > 0 ? c[0] : .nan,
@@ -507,7 +565,7 @@ extension GaitSeries {
 
         var angles: [Joint: [Float]] = [:]
         for spec in AngleJoint.all {
-            let rows = readColumns(session, stem: spec.fileStem, legacy: spec.csvName) ?? []
+            let rows = readColumns(session, stem: spec.fileStem(session.test), legacy: spec.csvName) ?? []
             angles[spec.vertex] = rows.map { $0.first ?? .nan }
         }
 

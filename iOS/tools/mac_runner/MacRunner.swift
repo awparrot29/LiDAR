@@ -33,23 +33,13 @@ struct MacRunner {
                 }
             }
             var updated = manifest
-            updated.processedAt = Date()
-            updated.resolvedFrames = processor.resolvedFrameCount
-            updated.rejectionSummary = processor.rejectionSummary
-            updated.impossibleSamples = processor.impossibleSamples
-            updated.gapSamples = processor.gapSampleCount
-            updated.prunedJoints = processor.prunedJointCount
-            updated.relocatedSamples = processor.relocatedSamples
-            updated.prunedJointsByName = processor.prunedJointsByName
-            if let outcome = processor.geometryOutcome {
-                updated.depthMapping = outcome.mapping
-                updated.depthMappingCorrelation = outcome.correlation
-                updated.depthMappingPlausibility = outcome.plausibility
-                updated.depthMappingUsedFallback = outcome.usedFallback
-            }
+            processor.record(into: &updated)
             try SessionStore.write(updated, to: url)
 
             print(String(format: "done in %.0f s", Date().timeIntervalSince(started)))
+            print("test: \(manifest.test.label)")
+            print("capture check: " + (updated.confidenceUsable.map { String(format: "%.1f%% of depth usable", $0 * 100) } ?? "no confidence data")
+                  + (updated.captureWarning.map { "  WARNING: \($0)" } ?? "  ok"))
             print("frames: \(series.frameCount), resolved: \(processor.resolvedFrameCount)")
             if let o = processor.geometryOutcome {
                 print("geometry: \(o.mapping.rawValue), plausibility \(o.plausibility), "

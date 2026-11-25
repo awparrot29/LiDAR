@@ -13,16 +13,14 @@ enum Joint: String, CaseIterable, Codable, Hashable {
     case leftKnee, rightKnee
     case leftAnkle, rightAnkle
 
-    /// The MDS-UPDRS item this app records: 3.10 Gait. The web app prefixes
-    /// every output file with the test it was run for (csvout.py, 2026-10-04).
-    static let testID = "3.10"
-
     /// Output CSV stem, spelled by the web app's csvout.stem rules:
-    /// `3.10_left_knee`. Test prefix, underscores instead of spaces.
-    var fileStem: String { Joint.stem(csvName) }
+    /// `3.10_left_knee`. The web app prefixes every output file with the
+    /// MDS-UPDRS test it was run for (csvout.py, 2026-10-04); underscores
+    /// instead of spaces.
+    func fileStem(_ test: MDSTest) -> String { Joint.stem(csvName, test) }
 
-    static func stem(_ name: String) -> String {
-        "\(testID)_" + name.replacingOccurrences(of: " ", with: "_")
+    static func stem(_ name: String, _ test: MDSTest) -> String {
+        "\(test.rawValue)_" + name.replacingOccurrences(of: " ", with: "_")
     }
 
     /// The joint's name as the web app spells it, and the filename stem the
@@ -92,7 +90,7 @@ struct AngleJoint: Identifiable, Hashable {
     /// Pre-2026-10-04 name, `left knee angle` — read-back of old sessions only.
     var csvName: String { "\(vertex.csvName) angle" }
     /// Matches the web app's csvout.write_angle: `3.10_left_knee_angle`.
-    var fileStem: String { Joint.stem(csvName) }
+    func fileStem(_ test: MDSTest) -> String { Joint.stem(csvName, test) }
     var displayName: String { vertex.csvName.capitalized }
 
     static let all: [AngleJoint] = [

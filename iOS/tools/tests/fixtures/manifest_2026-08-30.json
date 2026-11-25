@@ -1,0 +1,32 @@
+{
+  "backgroundCameraDrift" : 0,
+  "backgroundFrameCount" : 45,
+  "cx" : 969.5252,
+  "cy" : 717.8294,
+  "depthHeight" : 192,
+  "depthMapping" : "rotate90CW",
+  "depthMappingCorrelation" : 0.61053556,
+  "depthMappingPlausibility" : 0.8111111,
+  "depthMappingUsedFallback" : false,
+  "depthScale" : 1,
+  "depthWidth" : 256,
+  "droppedFrames" : 0,
+  "duration" : 5.3853096250004455,
+  "frameCount" : 324,
+  "frameRate" : 60.16367164775102,
+  "fx" : 1338.2856,
+  "fy" : 1338.2856,
+  "hasBackground" : true,
+  "id" : "2026-08-30_13-42-51",
+  "impossibleSamples" : 328,
+  "processedAt" : "2026-08-30T20:43:22Z",
+  "rejectionSummary" : {
+    "implausible shoulders" : 6,
+    "not human-sized" : 18,
+    "too few joints" : 4
+  },
+  "resolvedFrames" : 296,
+  "rgbHeight" : 1440,
+  "rgbWidth" : 1920,
+  "startedAt" : "2026-08-30T20:42:54Z"
+}

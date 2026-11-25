@@ -44,7 +44,19 @@ struct SessionDetailView: View {
                 ProgressView("Loading…")
             }
         }
-        .navigationTitle(session.startedAt.formatted(date: .abbreviated, time: .shortened))
+        .safeAreaInset(edge: .top) {
+            // The capture check's finding stays visible on every tab: the
+            // charts of a recording with no usable depth look plausible.
+            if let warning = session.captureWarning {
+                Label(warning, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.white)
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.orange)
+            }
+        }
+        .navigationTitle("\(session.test.rawValue) · \(session.startedAt.formatted(date: .abbreviated, time: .shortened))")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -380,6 +392,11 @@ struct DiagnosticsBanner: View {
     var body: some View {
         Section {
             if let m = manifest {
+                LabeledContent("Test") { Text(m.test.label) }
+                LabeledContent("Usable depth") {
+                    Text(m.confidenceUsable.map { String(format: "%.0f%%", $0 * 100) } ?? "not checked")
+                        .foregroundStyle(m.captureWarning != nil ? Color.orange : Color.primary)
+                }
                 LabeledContent("Frames recorded") { Text("\(m.frameCount)") }
                 LabeledContent("Capture rate") { Text(String(format: "%.1f fps", m.frameRate)) }
                 LabeledContent("Dropped by encoder") { Text("\(m.droppedFrames)") }

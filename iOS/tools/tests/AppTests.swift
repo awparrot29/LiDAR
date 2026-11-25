@@ -1,0 +1,203 @@
+// Automated tests for the app's pipeline code, run on the Mac:
+//
+//     iOS/tools/tests/run_tests.sh               # unit tests, a few seconds
+//     iOS/tools/tests/run_tests.sh --regression  # + the full pipeline on example/sample_session.zip
+//
+// They compile the app's own sources (as Mac Catalyst, like mac_runner) rather
+// than copies, so a failure here is a failure in the code the phone runs.
+// Plain assertions instead of XCTest: the project has no test target, and this
+// runs anywhere Xcode is installed, without a simulator.
+import Foundation
+import simd
+
+var failures: [String] = []
+var passed = 0
+
+func check(_ condition: @autoclosure () -> Bool, _ message: String,
+           file: String = #fileID, line: Int = #line) {
+    if condition() { passed += 1 } else { failures.append("\(file):\(line)  \(message)") }
+}
+
+func near(_ a: Float, _ b: Float, _ tolerance: Float = 1e-4) -> Bool { abs(a - b) <= tolerance }
+
+func temporarySession(_ test: MDSTest = .gait) throws -> Session {
+    let url = FileManager.default.temporaryDirectory
+        .appendingPathComponent("lidargait-tests-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    return Session(id: url.lastPathComponent, url: url, startedAt: Date(), duration: 1,
+                   frameCount: 4, frameRate: 60, processedAt: Date(), test: test)
+}
+
+// MARK: - Angles (port of calculateangle.py)
+
+func testAngles() {
+    let o = SIMD3<Float>(0, 0, 0)
+    check(near(AngleCalculator.degrees(a: [1, 0, 0], vertex: o, c: [0, 1, 0]), 90), "right angle is 90 degrees")
+    check(near(AngleCalculator.degrees(a: [1, 0, 0], vertex: o, c: [-1, 0, 0]), 180), "straight limb is 180 degrees")
+    check(near(AngleCalculator.degrees(a: [1, 0, 0], vertex: o, c: [1, 1, 0]), 45), "45 degrees")
+    check(AngleCalculator.degrees(a: [1, 1, 1], vertex: [1, 1, 1], c: [1, 1, 1]).isNaN,
+          "a zero-length limb gives NaN, not a made-up angle")
+}
+
+// MARK: - Detrending (port of detrend.py)
+
+func testDetrend() {
+    let n = 300, fps = 60.0
+    let t = (0..<n).map { Double($0) / fps }
+    let drift = t.map { Float(3.0 - 0.5 * $0 + 0.02 * $0 * $0) }
+    let residual = Detrender.detrend(drift, frameRate: fps)
+    check(residual.allSatisfy { abs($0) < 1e-3 }, "a pure quadratic drift detrends to ~0")
+
+    let wave = t.map { Float(0.05 * sin(2 * .pi * 1.0 * $0)) }
+    let mixed = zip(drift, wave).map(+)
+    let out = Detrender.detrend(mixed, frameRate: fps)
+    let error = zip(out, wave).map { abs($0 - $1) }.max() ?? 1
+    check(error < 0.01, "drift + 1 Hz gait wave leaves the wave (max error \(error))")
+
+    var gappy = mixed
+    gappy[100] = .nan
+    let g = Detrender.detrend(gappy, frameRate: fps)
+    check(g[100].isNaN && g[99].isFinite, "a NaN sample stays NaN and doesn't poison the rest")
+}
+
+// MARK: - MDS-UPDRS tests and file names (the web app's csvout.py rules)
+
+func testNaming() {
+    check(MDSTest.allCases.map(\.rawValue) == ["3.9", "3.10", "3.11", "3.12"],
+          "the four whole-body tests use the web app's ids")
+    check(MDSTest.gait.label == "3.10 · Gait", "label matches the web app's dropdown")
+    check(Joint.leftKnee.fileStem(.gait) == "3.10_left_knee", "joint file stem")
+    check(Joint.rightAnkle.fileStem(.arising) == "3.9_right_ankle", "file stem follows the session's test")
+    let knee = AngleJoint.all.first { $0.vertex == .leftKnee }!
+    check(knee.fileStem(.freezing) == "3.11_left_knee_angle", "angle file stem")
+    let stems = Joint.allCases.map { $0.fileStem(.gait) } + AngleJoint.all.map { $0.fileStem(.gait) }
+    check(stems.count == 18 && Set(stems).count == 18, "18 distinct files, as the web app writes")
+    check(stems.allSatisfy { !$0.contains(" ") }, "no spaces in file names (csvout rule 2)")
+}
+
+// MARK: - CSV writing and reading
+
+func testCSVRoundTrip() throws {
+    let session = try temporarySession(.postural)
+    defer { try? FileManager.default.removeItem(at: session.url) }
+    var positions: [Joint: [SIMD3<Float>]] = [:]
+    var angles: [Joint: [Float]] = [:]
+    for (k, joint) in Joint.allCases.enumerated() {
+        positions[joint] = (0..<4).map { i in SIMD3<Float>(Float(k), Float(i) * 0.25, 2 + Float(i) * 0.001) }
+    }
+    positions[.rightAnkle]![2] = SIMD3<Float>(repeating: .nan)        // a gap stays a gap
+    for spec in AngleJoint.all { angles[spec.vertex] = [170, 165.5, .nan, 160.25] }
+
+    try SessionProcessor().writeCSVs(session: session, positions: positions, angles: angles,
+                                     visionPositions: [:], frameRate: 60, test: .postural)
+
+    let knee = try String(contentsOf: session.dataDir.appendingPathComponent("3.12_left_knee.csv"), encoding: .utf8)
+    let lines = knee.split(separator: "\n")
+    check(lines.first == "time_s,x_m,y_m,z_m", "point header matches csvout (got \(lines.first ?? "nil"))")
+    check(lines.count == 5, "header + one row per frame")
+    check(lines[2].hasPrefix("0.01667,"), "time = frame / fps, %.5f (got \(lines[2]))")
+    let angle = try String(contentsOf: session.dataDir.appendingPathComponent("3.12_left_knee_angle.csv"), encoding: .utf8)
+    check(angle.hasPrefix("time_s,angle_deg\n"), "angle header matches csvout")
+    let ankle = try String(contentsOf: session.dataDir.appendingPathComponent("3.12_right_ankle.csv"), encoding: .utf8)
+    check(ankle.split(separator: "\n")[3].hasSuffix("nan,nan,nan"), "a missing joint is written as nan, never filled in")
+
+    guard let series = GaitSeries.load(session: session, frameRate: 60) else {
+        return check(false, "the app can read back what it wrote")
+    }
+    var worst: Float = 0
+    for joint in Joint.allCases {
+        for (p, q) in zip(positions[joint]!, series.positions[joint]!) where p.x.isFinite {
+            worst = max(worst, simd_length(p - q))
+        }
+    }
+    check(worst < 1e-5, "positions round-trip (worst \(worst) m)")
+    check(series.positions[.rightAnkle]![2].x.isNaN, "the gap reads back as NaN")
+    check(near(series.angles[.leftKnee]![3], 160.25), "angles round-trip")
+}
+
+func testLegacyCSVsStillOpen() throws {
+    // Sessions processed before 2026-11-25 have `left knee.csv`, no header, no time.
+    let session = try temporarySession()
+    defer { try? FileManager.default.removeItem(at: session.url) }
+    try FileManager.default.createDirectory(at: session.dataDir, withIntermediateDirectories: true)
+    for joint in Joint.allCases {
+        try "0.1,0.2,2.0\n0.1,0.2,1.9\nnan,nan,nan".write(
+            to: session.dataDir.appendingPathComponent("\(joint.csvName).csv"), atomically: true, encoding: .utf8)
+    }
+    for spec in AngleJoint.all {
+        try "170.0\n171.0\nnan".write(
+            to: session.dataDir.appendingPathComponent("\(spec.csvName).csv"), atomically: true, encoding: .utf8)
+    }
+    let series = GaitSeries.load(session: session, frameRate: 60)
+    check(series?.frameCount == 3, "old-format session opens with all 3 frames")
+    check(series.map { near($0.positions[.leftKnee]![1].z, 1.9) } == true, "old-format values read correctly")
+    check(series.map { near($0.angles[.rightHip]![1], 171) } == true, "old-format angles read correctly")
+}
+
+// MARK: - Manifests from recordings already on the phone
+
+func testOldManifestsDecode() throws {
+    // A real manifest from 2026-08-30, written before several fields existed.
+    let here = URL(fileURLWithPath: CommandLine.arguments[1])
+    let data = try Data(contentsOf: here.appendingPathComponent("fixtures/manifest_2026-08-30.json"))
+    let decoder = JSONDecoder()
+    decoder.dateDecodingStrategy = .iso8601
+    do {
+        let m = try decoder.decode(SessionManifest.self, from: data)
+        check(m.test == .gait, "a session from before the picker counts as 3.10 Gait")
+        check(m.testID == nil && m.captureWarning == nil, "new fields are absent, not invented")
+        check(m.resolvedFrames == 296 && m.hasBackground, "existing fields still read")
+        check(m.gapSamples == 0 && m.prunedJointsByName.isEmpty, "fields missing from old files take their defaults")
+        check(m.resolvedFramesCounted == nil, "a manifest that has resolvedFrames counts as counted")
+    } catch {
+        check(false, "an Aug-30 manifest must still decode: \(error)")
+    }
+}
+
+func testManifestWithoutTrackedCount() throws {
+    // The very first recordings predate resolvedFrames: 0 must not read as "nothing tracked".
+    let json = #"{"id":"old","startedAt":"2026-08-30T18:41:25Z","duration":5,"frameCount":300,"frameRate":30,"#
+        + #""depthWidth":256,"depthHeight":192,"rgbWidth":1920,"rgbHeight":1440,"fx":1,"fy":1,"cx":1,"cy":1,"#
+        + #""processedAt":"2026-08-30T18:42:00Z"}"#
+    let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
+    let m = try decoder.decode(SessionManifest.self, from: Data(json.utf8))
+    check(m.resolvedFramesCounted == false, "missing tracked count is flagged as not counted")
+    check(m.depthScale == 1 && !m.hasBackground && m.depthMapping == .rotate90CW, "earliest manifest takes defaults")
+}
+
+// MARK: - Capture check
+
+func testCaptureCheck() {
+    check(SessionProcessor.captureWarning(confidenceUsable: 0.0) != nil,
+          "all-zero confidence (the defective hand recordings) warns")
+    check(SessionProcessor.captureWarning(confidenceUsable: 0.10) != nil, "10% usable warns")
+    check(SessionProcessor.captureWarning(confidenceUsable: 0.687) == nil, "the Aug-30 walk (68.7%) passes")
+    check(SessionProcessor.captureWarning(confidenceUsable: 0.949) == nil, "the sample walk (94.9%) passes")
+    check(SessionProcessor.captureWarning(confidenceUsable: nil) == nil, "no confidence data: nothing to judge, no warning")
+}
+
+@main
+struct AppTests {
+    static func main() {
+        testAngles()
+        testDetrend()
+        testNaming()
+        do {
+            try testCSVRoundTrip()
+            try testLegacyCSVsStillOpen()
+            try testOldManifestsDecode()
+            try testManifestWithoutTrackedCount()
+        } catch {
+            failures.append("threw: \(error)")
+        }
+        testCaptureCheck()
+
+        if failures.isEmpty {
+            print("All \(passed) checks passed.")
+        } else {
+            print("\(failures.count) FAILED, \(passed) passed:")
+            failures.forEach { print("  FAIL " + $0) }
+            exit(1)
+        }
+    }
+}

@@ -73,3 +73,23 @@ folder exactly as the phone does after Stop: CSVs into `data/`, diagnostics into
 Because the repo's `example/sample_session.zip` is the same walk the web app ships as its
 example, this gives a direct comparison: run `analyze_recording.py
 example/sample_session.zip --test 3.10` from the repo root and diff the two `3.10_*.csv` sets.
+
+## Automated tests
+
+```sh
+tests/run_tests.sh               # unit tests, a few seconds
+tests/run_tests.sh --regression  # + the full pipeline on example/sample_session.zip (~1.5 min)
+```
+
+They compile the app's **own** sources as Mac Catalyst (no copies, no simulator, no Xcode
+test target) and check: angle and detrend maths against the web app's definitions; the
+MDS-UPDRS test ids and file names (`3.9_left_knee.csv`, csvout.py rules); CSV writing and
+reading in the current format and the pre-2026-11-25 one; that real manifests from phones
+still decode (`fixtures/`); and the capture check's thresholds. The regression run checks the
+pipeline's result on the sample walk against floors and ceilings (frames tracked, depth
+rotation, capture check, file names, start/end distance). When `example/` isn't in the
+checkout, it takes the sample from `origin/main`.
+
+Run them before deploying. Add a check whenever a bug is fixed: the manifest-decoding check
+exists because every recording on the phone silently disappeared from the Sessions list
+when a new manifest field was added.

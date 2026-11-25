@@ -27,10 +27,17 @@ struct Session: Identifiable, Hashable {
     var processedAt: Date?
     /// Frames that produced an accepted skeleton.
     var resolvedFrames: Int = 0
+    /// False for recordings from before the count existed.
+    var resolvedFramesKnown = true
+    /// The MDS-UPDRS item recorded. Sessions from before the picker are Gait.
+    var test: MDSTest = .gait
+    /// Set when the capture check found the depth sensor's confidence
+    /// unusable; see SessionManifest.captureWarning.
+    var captureWarning: String?
 
     var isProcessed: Bool { processedAt != nil }
     /// Processed, but nothing survived — the recording exists and is empty.
-    var isEmpty: Bool { isProcessed && resolvedFrames == 0 }
+    var isEmpty: Bool { isProcessed && resolvedFramesKnown && resolvedFrames == 0 }
 
     var rgbURL: URL { url.appendingPathComponent("rgb.mp4") }
     var depthDir: URL { url.appendingPathComponent("depth") }
@@ -50,9 +57,52 @@ struct Session: Identifiable, Hashable {
     var confidenceBinURL: URL { url.appendingPathComponent("confidence.bin") }
 }
 
+/// The MDS-UPDRS Part 3 items this app records. All four use the whole-body
+/// (torso) tracking the web app uses for them (app.py: 3.9-3.12 -> torso), so
+/// the pipeline is identical and only the label and file prefix change, as on
+/// the web app. The raw value is the web app's test id.
+enum MDSTest: String, CaseIterable, Codable, Identifiable {
+    case arising = "3.9"
+    case gait = "3.10"
+    case freezing = "3.11"
+    case postural = "3.12"
+
+    var id: String { rawValue }
+
+    /// The web app's label (app.py).
+    var title: String {
+        switch self {
+        case .arising:  return "Arising from Chair"
+        case .gait:     return "Gait"
+        case .freezing: return "Freezing of Gait"
+        case .postural: return "Postural Stability"
+        }
+    }
+
+    var label: String { "\(rawValue) · \(title)" }
+}
+
 /// On-disk manifest. Kept separate from `Session` so extra fields can be
 /// added without breaking older bundles.
+///
+/// Fields added after bundles exist on phones must be Optional: the
+/// synthesized Decodable requires every non-optional key, defaults or not,
+/// and a missing one makes the whole session unreadable.
 struct SessionManifest: Codable {
+    /// MDS-UPDRS item (`3.10`). Nil in sessions recorded before the picker,
+    /// which were all Gait.
+    var testID: String?
+    /// Share of depth pixels the sensor marked usable (confidence > 0) over
+    /// the whole recording, measured during processing. Nil before the check.
+    var confidenceUsable: Double?
+    /// Plain-language problem found by the capture check, nil when fine.
+    var captureWarning: String?
+    /// False for manifests written before `resolvedFrames` existed, where the
+    /// 0 it decodes to means "not counted", not "nothing tracked".
+    var resolvedFramesCounted: Bool?
+
+    var test: MDSTest { testID.flatMap(MDSTest.init(rawValue:)) ?? .gait }
+
     var id: String
     var startedAt: Date
     var duration: TimeInterval
@@ -113,4 +163,61 @@ struct SessionManifest: Codable {
     /// Frames ARKit delivered that the encoder wasn't ready for. Recorded so
     /// a low capture rate can be attributed rather than guessed at.
     var droppedFrames: Int = 0
+}
+
+/// Tolerant decoding for manifests already on phones.
+///
+/// The synthesized Decodable requires every non-optional key even when the
+/// property has a default, so each field added after August made every older
+/// session.json undecodable, and SessionStore.reload's compactMap then
+/// dropped those recordings from the list without a word. A manifest written
+/// 2026-08-30 lacked gapSamples, prunedJoints, relocatedSamples and
+/// prunedJointsByName (iOS/tools/tests catches this with a real one).
+/// Only the fields every manifest has ever had are required; the rest fall
+/// back to their defaults.
+extension SessionManifest {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let defaults = SessionManifest(id: "", startedAt: Date(), duration: 0, frameCount: 0, frameRate: 0,
+                                       depthWidth: 0, depthHeight: 0, rgbWidth: 0, rgbHeight: 0,
+                                       fx: 0, fy: 0, cx: 0, cy: 0, processedAt: nil)
+        func value<T: Decodable>(_ key: CodingKeys, _ fallback: T) throws -> T {
+            try c.decodeIfPresent(T.self, forKey: key) ?? fallback
+        }
+        id = try c.decode(String.self, forKey: .id)
+        startedAt = try c.decode(Date.self, forKey: .startedAt)
+        duration = try c.decode(TimeInterval.self, forKey: .duration)
+        frameCount = try c.decode(Int.self, forKey: .frameCount)
+        frameRate = try c.decode(Double.self, forKey: .frameRate)
+        depthWidth = try c.decode(Int.self, forKey: .depthWidth)
+        depthHeight = try c.decode(Int.self, forKey: .depthHeight)
+        rgbWidth = try c.decode(Int.self, forKey: .rgbWidth)
+        rgbHeight = try c.decode(Int.self, forKey: .rgbHeight)
+        fx = try c.decode(Float.self, forKey: .fx)
+        fy = try c.decode(Float.self, forKey: .fy)
+        cx = try c.decode(Float.self, forKey: .cx)
+        cy = try c.decode(Float.self, forKey: .cy)
+        processedAt = try c.decodeIfPresent(Date.self, forKey: .processedAt)
+        testID = try c.decodeIfPresent(String.self, forKey: .testID)
+        confidenceUsable = try c.decodeIfPresent(Double.self, forKey: .confidenceUsable)
+        captureWarning = try c.decodeIfPresent(String.self, forKey: .captureWarning)
+        depthScale = try value(.depthScale, defaults.depthScale)
+        hasBackground = try value(.hasBackground, defaults.hasBackground)
+        backgroundFrameCount = try value(.backgroundFrameCount, defaults.backgroundFrameCount)
+        backgroundCameraDrift = try value(.backgroundCameraDrift, defaults.backgroundCameraDrift)
+        depthMapping = try value(.depthMapping, defaults.depthMapping)
+        depthMappingCorrelation = try value(.depthMappingCorrelation, defaults.depthMappingCorrelation)
+        depthMappingPlausibility = try value(.depthMappingPlausibility, defaults.depthMappingPlausibility)
+        depthMappingUsedFallback = try value(.depthMappingUsedFallback, defaults.depthMappingUsedFallback)
+        resolvedFrames = try value(.resolvedFrames, defaults.resolvedFrames)
+        resolvedFramesCounted = try c.decodeIfPresent(Bool.self, forKey: .resolvedFramesCounted)
+            ?? (c.contains(.resolvedFrames) ? nil : false)
+        rejectionSummary = try value(.rejectionSummary, defaults.rejectionSummary)
+        impossibleSamples = try value(.impossibleSamples, defaults.impossibleSamples)
+        gapSamples = try value(.gapSamples, defaults.gapSamples)
+        prunedJoints = try value(.prunedJoints, defaults.prunedJoints)
+        relocatedSamples = try value(.relocatedSamples, defaults.relocatedSamples)
+        prunedJointsByName = try value(.prunedJointsByName, defaults.prunedJointsByName)
+        droppedFrames = try value(.droppedFrames, defaults.droppedFrames)
+    }
 }

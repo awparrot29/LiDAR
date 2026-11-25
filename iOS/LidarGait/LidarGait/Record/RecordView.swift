@@ -13,6 +13,11 @@ struct RecordView: View {
     @AppStorage("depthScale") private var depthScale: Double = 1.0
     @AppStorage("maxSubjectDistance") private var maxSubjectDistance: Double = 5.0
     @AppStorage("depthMapping") private var depthMappingRaw: String = DepthMapping.rotate90CW.rawValue
+    /// MDS-UPDRS item for the next recording; remembered between launches.
+    @AppStorage("testID") private var testID: String = MDSTest.gait.rawValue
+    @State private var captureWarning: String?
+
+    private var selectedTest: MDSTest { MDSTest(rawValue: testID) ?? .gait }
 
     enum ProcessingState: Equatable {
         case idle
@@ -45,6 +50,7 @@ struct RecordView: View {
                     }
                 }
                 Spacer()
+                testPicker
                 controls
             }
             .padding()
@@ -68,6 +74,13 @@ struct RecordView: View {
         .onDisappear { coordinator.stop() }
         .onChange(of: depthScale) { _, new in coordinator.depthScale = Float(new) }
         .onChange(of: maxSubjectDistance) { _, new in coordinator.maxSubjectDistance = Float(new) }
+        .alert("Check this recording", isPresented: Binding(
+            get: { captureWarning != nil },
+            set: { if !$0 { captureWarning = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(captureWarning ?? "")
+        }
         .sheet(isPresented: $showCalibration) {
             CalibrationView(coordinator: coordinator,
                             depthScale: $depthScale,
@@ -144,6 +157,28 @@ struct RecordView: View {
         .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
         .foregroundStyle(.white)
         .font(.caption)
+    }
+
+    /// Which MDS-UPDRS item is being recorded. All four use the same
+    /// whole-body pipeline; the choice names the output files and the session.
+    private var testPicker: some View {
+        Menu {
+            Picker("MDS-UPDRS test", selection: $testID) {
+                ForEach(MDSTest.allCases) { test in
+                    Text(test.label).tag(test.rawValue)
+                }
+            }
+        } label: {
+            Label(selectedTest.label, systemImage: "list.bullet.clipboard")
+                .font(.callout.weight(.medium))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(.black.opacity(0.55), in: Capsule())
+        }
+        .disabled(coordinator.isRecording || processing.isRunning)
+        .opacity(coordinator.isRecording ? 0.4 : 1)
+        .padding(.bottom, 8)
     }
 
     private var controls: some View {
@@ -245,10 +280,13 @@ struct RecordView: View {
             processing = .failed("Recording failed")
             return
         }
-        guard let manifest = SessionStore.manifest(at: session.url) else {
+        guard var manifest = SessionStore.manifest(at: session.url) else {
             processing = .failed("No manifest")
             return
         }
+        // Which MDS-UPDRS item this was. Saved before processing so the CSVs
+        // are named for it (3.9_left_knee.csv), as the web app names them.
+        manifest.testID = selectedTest.rawValue
 
         do {
             let processor = SessionProcessor()
@@ -267,27 +305,18 @@ struct RecordView: View {
                 }
             }
             var updated = manifest
-            updated.processedAt = Date()
-            updated.resolvedFrames = processor.resolvedFrameCount
-            updated.rejectionSummary = processor.rejectionSummary
-            updated.impossibleSamples = processor.impossibleSamples
-            updated.gapSamples = processor.gapSampleCount
-            updated.prunedJoints = processor.prunedJointCount
-            updated.relocatedSamples = processor.relocatedSamples
-            updated.prunedJointsByName = processor.prunedJointsByName
-            if let outcome = processor.geometryOutcome {
-                updated.depthMapping = outcome.mapping
-                updated.depthMappingCorrelation = outcome.correlation
-                updated.depthMappingPlausibility = outcome.plausibility
-                updated.depthMappingUsedFallback = outcome.usedFallback
-                // Only adopt a measurement we actually believe for the live
-                // overlay; a fallback guess shouldn't become sticky.
-                if outcome.isConfident {
-                    depthMappingRaw = outcome.mapping.rawValue
-                    coordinator.depthMapping = outcome.mapping
-                }
+            processor.record(into: &updated)
+            // Only adopt a measurement we actually believe for the live
+            // overlay; a fallback guess shouldn't become sticky.
+            if let outcome = processor.geometryOutcome, outcome.isConfident {
+                depthMappingRaw = outcome.mapping.rawValue
+                coordinator.depthMapping = outcome.mapping
             }
             try SessionStore.write(updated, to: session.url)
+            // A recording with no usable depth looks perfect on screen: the
+            // skeleton comes from the camera image. Say so now, while the
+            // subject is still there to record again.
+            captureWarning = updated.captureWarning
         } catch {
             processing = .failed(error.localizedDescription)
         }

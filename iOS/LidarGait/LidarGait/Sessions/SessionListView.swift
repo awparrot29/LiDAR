@@ -38,12 +38,21 @@ struct SessionListView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(session.startedAt.formatted(date: .abbreviated, time: .shortened))
                 .font(.headline)
+            Text(session.test.label)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
             HStack(spacing: 10) {
                 Label(String(format: "%.1fs", session.duration), systemImage: "clock")
                 Label("\(session.frameCount)", systemImage: "square.stack.3d.down.right")
+                if session.captureWarning != nil {
+                    Label("check depth", systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                }
                 if session.isEmpty {
                     Label("no joints", systemImage: "exclamationmark.octagon.fill")
                         .foregroundStyle(.red)
+                } else if session.isProcessed && !session.resolvedFramesKnown {
+                    Label("older recording", systemImage: "clock.arrow.circlepath")
                 } else if session.isProcessed {
                     Label("\(session.resolvedFrames) tracked", systemImage: "checkmark.seal.fill")
                         .foregroundStyle(.green)
