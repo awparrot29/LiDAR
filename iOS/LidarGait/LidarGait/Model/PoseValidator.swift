@@ -327,12 +327,6 @@ struct MotionGate {
     /// everything that disagreed with it.
     private var lastKept: [Joint: (position: SIMD3<Float>, frame: Int)] = [:]
 
-    /// Expected depth per joint for the depth sampler, so it stays on the
-    /// limb rather than the surface behind it.
-    var depthHints: [Joint: Float] {
-        lastKept.compactMapValues { $0.position.z > 0 ? $0.position.z : nil }
-    }
-
     /// Keeps the joints whose movement since they were last seen is possible.
     ///
     /// The budget scales with how long the joint has been missing: a joint

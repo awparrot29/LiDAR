@@ -66,9 +66,9 @@ def run(variant="shipped", use_bg=True):
     lastKept={}; out=[]; stats=collections.Counter()
     for i in range(len(frames)):
         dep=frames[i]
-        hints={j:v[0][2] for j,v in lastKept.items()}
-        for j in JOINTS:
-            if j not in hints and j in vis.get(i,{}): hints[j]=abs(vis[i][j])
+        # No depth hints, matching the app since the hint-lock fix: each joint
+        # takes the nearest supported surface (see SessionProcessor.process).
+        hints={}
         pos={}
         for j in JOINTS:
             if j not in lm.get(i,{}): continue

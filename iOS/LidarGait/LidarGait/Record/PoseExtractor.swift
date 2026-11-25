@@ -260,20 +260,12 @@ final class LivePoseTracker {
             }
 
             // The overlay gets the same edge-aware sampling as the saved
-            // data, hinted by Vision's own estimate, so the preview matches
-            // what processing will produce.
-            var hints: [Joint: Float] = [:]
-            for (joint, position) in observation.visionCameraRelative
-            where position.z.isFinite && position.z != 0 {
-                hints[joint] = abs(position.z)
-            }
-
-            // The overlay steers by the same empty-scene reference as the
-            // recording, so the preview shows what will be measured.
+            // data, unhinted like it, and steers by the same empty-scene
+            // reference, so the preview shows what will be measured.
             let metric = PoseExtractor.fuseAnchored(imagePoints: observation.imagePoints,
                                                     depth: depth, confidence: nil,
                                                     geometry: geometry, depthScale: depthScale,
-                                                    hints: hints,
+                                                    hints: [:],
                                                     background: self.background).positions
 
             let foreground = self.background.map {

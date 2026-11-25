@@ -185,25 +185,22 @@ final class SessionProcessor {
             // a poster and half a patient would be worse than either.
             var candidate: [Joint: SIMD3<Float>] = [:]
             if let observation = observations[i], let frame {
-                // Expected depth per joint: what it measured last, falling
-                // back to Vision's own estimate. This is what lets the sampler
-                // stay on the limb instead of flipping to the floor behind it.
-                // The gate's own memory, not the last frame-accepted pose:
-                // tying the hint to frame acceptance is what deadlocked it.
-                var hints = motionGate.depthHints
-                for joint in Joint.allCases where hints[joint] == nil {
-                    if let vision = observation.visionCameraRelative[joint],
-                       vision.z.isFinite, vision.z != 0 {
-                        hints[joint] = abs(vision.z)
-                    }
-                }
-
+                // No depth hint: each joint takes the nearest well-supported
+                // surface in its patch, because a limb is in front of the room.
+                // Hinting by the last accepted depth (seeded from Vision's
+                // absolute z, which ran 1.4 m long on the sample walk) locked
+                // joints onto the floor behind them and kept them there:
+                // the right ankle on example/sample_session.zip was >0.3 m off
+                // the web app in 115 frames, 24 without hints, with no change
+                // to the knee jitter the hint was originally added for.
+                // fuseAnchored's body-depth re-check and MotionGate still
+                // catch a sample that leaves the body.
                 let fused = PoseExtractor.fuseAnchored(imagePoints: observation.imagePoints,
                                                        depth: frame.depth,
                                                        confidence: frame.confidence,
                                                        geometry: geometry,
                                                        depthScale: manifest.depthScale,
-                                                       hints: hints,
+                                                       hints: [:],
                                                        background: usableBackground,
                                                        relocatedCount: &relocated)
                 candidate = fused.positions
