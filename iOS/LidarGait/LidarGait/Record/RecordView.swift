@@ -61,21 +61,34 @@ struct RecordView: View {
                 HStack(alignment: .top) {
                     hud
                     Spacer()
-                    if let thumbnail = coordinator.depthThumbnail {
-                        Image(uiImage: thumbnail)
-                            .resizable()
-                            .aspectRatio(contentMode: .fit)
-                            .frame(width: 96, height: 72)
-                            .clipShape(RoundedRectangle(cornerRadius: 6))
-                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(.white.opacity(0.6)))
+                    VStack(alignment: .trailing, spacing: 8) {
+                        if let thumbnail = coordinator.depthThumbnail {
+                            Image(uiImage: thumbnail)
+                                .resizable()
+                                .aspectRatio(contentMode: .fit)
+                                .frame(width: 96, height: 72)
+                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(.white.opacity(0.6)))
+                        }
+                        // Calibration is a once-in-a-while check, so it lives
+                        // up here; the bottom row is for recording.
+                        Button {
+                            showCalibration = true
+                        } label: {
+                            Label("Calibrate", systemImage: "ruler")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(.black.opacity(0.55), in: Capsule())
+                        }
+                        .disabled(coordinator.isRecording || isBusy || countdown != nil)
+                        .opacity(coordinator.isRecording ? 0.3 : 1)
                     }
                 }
                 Spacer()
-                HStack(spacing: 10) {
-                    testPicker
-                    timerMenu
-                }
-                .padding(.bottom, 8)
+                testPicker
+                    .padding(.bottom, 8)
                 controls
             }
             .padding()
@@ -89,7 +102,7 @@ struct RecordView: View {
                             ? "Recording. It stops by itself after \(autoStop) s, or tap the red button."
                             : "Recording. Tap the red button again when the walk is done.")
             } else if !coordinator.backgroundState.isReady {
-                stageBanner("Step 1: put the phone where it will stay, aim at the empty room, and tap the dashed square.\nStep 2: have the person step in, then tap the red button to record.")
+                stageBanner("Step 1: put the phone where it will stay, aim at the empty room, and tap Scan empty room.\nStep 2: have the person step in, then tap the red button to record.")
             } else {
                 stageBanner("Ready. Keep the phone where it is, have the person step in, then tap the red button to record.")
             }
@@ -110,7 +123,12 @@ struct RecordView: View {
             coordinator.depthMapping = DepthMapping(rawValue: depthMappingRaw) ?? .rotate90CW
             coordinator.start()
         }
-        .onDisappear { coordinator.stop() }
+        .onDisappear {
+            countdownTask?.cancel()
+            countdown = nil
+            coordinator.setTorch(false)
+            coordinator.stop()
+        }
         .onChange(of: depthScale) { _, new in coordinator.depthScale = Float(new) }
         .onChange(of: maxSubjectDistance) { _, new in coordinator.maxSubjectDistance = Float(new) }
         // Leaving mid-processing is what used to strand recordings.
@@ -241,23 +259,43 @@ struct RecordView: View {
                 Text("Stop after 30 s").tag(30)
             }
         } label: {
-            Label(timerLabel, systemImage: selfTimer > 0 || autoStop > 0 ? "timer" : "timer")
-                .font(.callout.weight(.medium))
-                .foregroundStyle(selfTimer > 0 || autoStop > 0 ? .yellow : .white)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(.black.opacity(0.55), in: Capsule())
+            // Beside the record button and labelled, because recording
+            // yourself starts here: set the countdown, then tap record.
+            VStack(spacing: 4) {
+                ZStack {
+                    Circle().fill(timerActive ? Color.yellow : Color.black.opacity(0.55))
+                    if selfTimer > 0 {
+                        Text("\(selfTimer)s")
+                            .font(.title3.weight(.bold).monospacedDigit())
+                            .foregroundStyle(.black)
+                    } else {
+                        Image(systemName: "timer")
+                            .font(.title2.weight(.semibold))
+                            .foregroundStyle(timerActive ? .black : .white)
+                    }
+                }
+                .frame(width: 64, height: 64)
+                Text(timerLabel)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(.black.opacity(0.55), in: Capsule())
+            }
         }
+        .accessibilityLabel("Self-timer: \(timerLabel)")
         .disabled(coordinator.isRecording || isBusy || countdown != nil)
         .opacity(coordinator.isRecording ? 0.4 : 1)
     }
 
+    private var timerActive: Bool { selfTimer > 0 || autoStop > 0 }
+
     private var timerLabel: String {
         switch (selfTimer, autoStop) {
-        case (0, 0):     return "Timer off"
-        case (let t, 0): return "\(t) s"
-        case (0, let a): return "stop \(a) s"
-        case (let t, let a): return "\(t) s · stop \(a) s"
+        case (0, 0):     return "Self-timer"
+        case (let t, 0): return "\(t) s countdown"
+        case (0, let a): return "stops at \(a) s"
+        case (let t, let a): return "\(t) s · stops \(a) s"
         }
     }
 
@@ -282,18 +320,8 @@ struct RecordView: View {
     }
 
     private var controls: some View {
-        HStack {
-            Button {
-                showCalibration = true
-            } label: {
-                Image(systemName: "ruler")
-                    .font(.title2)
-                    .foregroundStyle(.white)
-                    .frame(width: 52, height: 52)
-                    .background(.black.opacity(0.55), in: Circle())
-            }
-            .disabled(coordinator.isRecording || isBusy)
-            .opacity(coordinator.isRecording ? 0.3 : 1)
+        HStack(alignment: .top) {
+            timerMenu
 
             Spacer()
 
@@ -316,14 +344,22 @@ struct RecordView: View {
                     ? coordinator.clearBackground()
                     : coordinator.captureBackground()
             } label: {
-                Image(systemName: coordinator.backgroundState.isReady
-                      ? "square.dashed.inset.filled" : "square.dashed")
-                    .font(.title2)
-                    .foregroundStyle(coordinator.backgroundState.isReady ? .green : .white)
-                    .frame(width: 52, height: 52)
-                    .background(.black.opacity(0.55), in: Circle())
+                VStack(spacing: 4) {
+                    Image(systemName: coordinator.backgroundState.isReady
+                          ? "square.dashed.inset.filled" : "square.dashed")
+                        .font(.title2)
+                        .foregroundStyle(coordinator.backgroundState.isReady ? .green : .white)
+                        .frame(width: 64, height: 64)
+                        .background(.black.opacity(0.55), in: Circle())
+                    Text(coordinator.backgroundState.isReady ? "Room scanned" : "Scan empty room")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(.black.opacity(0.55), in: Capsule())
+                }
             }
-            .disabled(coordinator.isRecording || isBusy
+            .disabled(coordinator.isRecording || isBusy || countdown != nil
                       || coordinator.backgroundState.isCapturing)
             .opacity(coordinator.isRecording ? 0.3 : 1)
         }
@@ -370,6 +406,7 @@ struct RecordView: View {
             countdownTask?.cancel()
             countdownTask = nil
             countdown = nil
+            coordinator.setTorch(false)
             Announcer.shared.say("Cancelled")
         } else if coordinator.isRecording {
             autoStopTask?.cancel()
@@ -388,10 +425,19 @@ struct RecordView: View {
         countdownTask = Task { @MainActor in
             for remaining in stride(from: selfTimer, through: 1, by: -1) {
                 countdown = remaining
-                // The last three seconds are spoken: "3, 2, 1".
-                if remaining <= 3 { Announcer.shared.say("\(remaining)") }
-                try? await Task.sleep(for: .seconds(1))
-                if Task.isCancelled { return }
+                if remaining <= 3 {
+                    // The last three seconds are spoken ("3, 2, 1") and flashed
+                    // on the rear torch, the only light that faces the person:
+                    // the screen points away from them during a recording.
+                    Announcer.shared.say("\(remaining)")
+                    coordinator.setTorch(true)
+                    try? await Task.sleep(for: .milliseconds(350))
+                    coordinator.setTorch(false)
+                    try? await Task.sleep(for: .milliseconds(650))
+                } else {
+                    try? await Task.sleep(for: .seconds(1))
+                }
+                if Task.isCancelled { coordinator.setTorch(false); return }
             }
             countdown = nil
             countdownTask = nil

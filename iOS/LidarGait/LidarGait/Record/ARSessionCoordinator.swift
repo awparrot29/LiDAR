@@ -131,9 +131,37 @@ final class ARSessionCoordinator: NSObject, ObservableObject, ARSessionDelegate 
         backgroundState = .none
     }
 
+    // MARK: - Torch (self-timer countdown)
+
+    /// Switches the rear torch, which faces the person being recorded while
+    /// the screen faces away: LiDAR exists only on the back, so the screen's
+    /// countdown is invisible from the walking spot. Goes through ARKit's own
+    /// capture device, since ARKit owns the camera while the session runs.
+    /// Returns false when the device won't allow it; the spoken countdown
+    /// still works then.
+    @discardableResult
+    func setTorch(_ on: Bool) -> Bool {
+        guard let device = ARWorldTrackingConfiguration.configurableCaptureDeviceForPrimaryCamera,
+              device.hasTorch, device.isTorchAvailable else { return false }
+        do {
+            try device.lockForConfiguration()
+            defer { device.unlockForConfiguration() }
+            if on {
+                try device.setTorchModeOn(level: AVCaptureDevice.maxAvailableTorchLevel)
+            } else {
+                device.torchMode = .off
+            }
+            return true
+        } catch {
+            return false
+        }
+    }
+
     // MARK: - Recording
 
     func startRecording() {
+        // Never record with the torch lit: it changes the scene's lighting.
+        setTorch(false)
         guard !isRecording, let frame = session.currentFrame else { return }
 
         let url = SessionStore.newSessionURL()
