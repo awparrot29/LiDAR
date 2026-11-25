@@ -100,7 +100,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("source", help="Stray Scanner zip or folder")
     ap.add_argument("out", help="session folder to create")
-    ap.add_argument("--fps", type=float, default=60.0, help="capture rate (Stray Scanner records 60)")
+    ap.add_argument("--fps", type=float, default=None,
+                    help="capture rate; default: the source's session.json if it has one, else 60")
     ap.add_argument("--rgb-size", default="1920x1440", help="RGB frame size the intrinsics refer to")
     args = ap.parse_args()
 
@@ -120,6 +121,19 @@ def main():
     for required in ("camera_matrix.csv", "depth"):
         if not os.path.exists(os.path.join(session, required)):
             raise SystemExit(f"missing {required}: this recording can't be processed")
+
+    # A recording pulled off the phone is a Stray Scanner bundle plus the app's
+    # own session.json and, when one was captured, the empty-room scan. Carry
+    # both over: without background.bin the pipeline runs with background
+    # steering off, which is not what the phone did.
+    source_manifest = {}
+    if os.path.exists(os.path.join(session, "session.json")):
+        try:
+            source_manifest = json.load(open(os.path.join(session, "session.json")))
+        except ValueError:
+            source_manifest = {}
+    has_background = os.path.exists(os.path.join(session, "background.bin"))
+    fps = args.fps or float(source_manifest.get("frameRate") or 60.0)
 
     depth = pngs(os.path.join(session, "depth"))
     conf = pngs(os.path.join(session, "confidence"))
@@ -153,7 +167,7 @@ def main():
             if (n + 1) % 100 == 0:
                 print(f"  {n + 1}/{len(names)} frames", flush=True)
 
-    for f in ("rgb.mp4", "camera_matrix.csv", "imu.csv", "odometry.csv"):
+    for f in ("rgb.mp4", "camera_matrix.csv", "imu.csv", "odometry.csv", "background.bin"):
         if os.path.exists(os.path.join(session, f)):
             shutil.copy2(os.path.join(session, f), os.path.join(args.out, f))
 
@@ -161,16 +175,17 @@ def main():
     manifest = {
         "id": os.path.basename(os.path.normpath(args.out)),
         "startedAt": stamp,
-        "duration": len(names) / args.fps,
+        "duration": len(names) / fps,
         "frameCount": len(names),
-        "frameRate": args.fps,
+        "frameRate": fps,
         "depthWidth": width, "depthHeight": height,
         "rgbWidth": rgb_w, "rgbHeight": rgb_h,
         "fx": fx, "fy": fy, "cx": cx, "cy": cy,
         "depthScale": 1.0,
-        "hasBackground": False,           # Stray Scanner has no empty-room scan
-        "backgroundFrameCount": 0,
-        "backgroundCameraDrift": 0,
+        # Stray Scanner itself has no empty-room scan; a phone recording may.
+        "hasBackground": has_background,
+        "backgroundFrameCount": int(source_manifest.get("backgroundFrameCount", 45)) if has_background else 0,
+        "backgroundCameraDrift": float(source_manifest.get("backgroundCameraDrift", 0)) if has_background else 0,
         # Swift's synthesized Decodable needs every key, defaults or not.
         "depthMapping": "rotate90CW",
         "depthMappingCorrelation": 0, "depthMappingPlausibility": 0,
@@ -186,7 +201,8 @@ def main():
     if work:
         shutil.rmtree(work, ignore_errors=True)
     print(f"wrote {args.out}: {len(names)} frames, depth {width}x{height}, "
-          f"fx={fx:.1f}, confidence {'paired by filename' if conf else 'absent'}")
+          f"fx={fx:.1f}, {fps:.2f} fps, confidence {'paired by filename' if conf else 'absent'}, "
+          f"empty-room scan {'included' if has_background else 'none'}")
 
 
 if __name__ == "__main__":
