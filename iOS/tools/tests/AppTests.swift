@@ -286,6 +286,30 @@ func testCropSuggestion() throws {
     check(back.trimStart == 120 && back.trimEnd == 9999, "crop fields survive saving and loading")
 }
 
+// MARK: - imu.csv gravity (Stray Scanner layout)
+
+func testDeviceGravity() {
+    func pose(_ c0: SIMD3<Float>, _ c1: SIMD3<Float>, _ c2: SIMD3<Float>) -> simd_float4x4 {
+        simd_float4x4(SIMD4(c0, 0), SIMD4(c1, 0), SIMD4(c2, 0), SIMD4(0, 0, 0, 1))
+    }
+    // Upright portrait, looking level: camera x (phone's top-to-bottom) points
+    // down, camera z (out of the screen) points back at the person holding it.
+    let portrait = DeviceGravity.accelerometer(cameraTransform: pose([0, -1, 0], [1, 0, 0], [0, 0, 1]))
+    check(near(portrait.y, -9.80665, 1e-3) && abs(portrait.x) < 1e-4 && abs(portrait.z) < 1e-4,
+          "upright portrait reads -9.8 on y, like Stray Scanner (got \(portrait))")
+    // Sideways, top of the phone to the left: camera x points right.
+    let landscape = DeviceGravity.accelerometer(cameraTransform: pose([1, 0, 0], [0, 1, 0], [0, 0, 1]))
+    check(abs(landscape.x) > 9 && abs(landscape.y) < 1e-3,
+          "sideways puts gravity on x, so the web app reads it as landscape (got \(landscape))")
+    // Aimed 30 degrees down in portrait, like the 2026-11-25 walks: the top
+    // tips forward and the screen faces up and back, so gravity is mostly on
+    // y with some on -z (those recordings' camera z had y = +0.27...+0.47).
+    let a = Float.pi / 6
+    let tilted = DeviceGravity.accelerometer(cameraTransform:
+        pose([0, -cos(a), sin(a)], [1, 0, 0], [0, sin(a), cos(a)]))
+    check(abs(tilted.y) > abs(tilted.x) && tilted.z < 0, "tilted portrait still reads as portrait (got \(tilted))")
+}
+
 // MARK: - Capture check
 
 func testCaptureCheck() {
@@ -315,6 +339,7 @@ struct AppTests {
         testCaptureCheck()
         testTeleportCannotLockOut()
         testUnprojectIsSubPixel()
+        testDeviceGravity()
 
         if failures.isEmpty {
             print("All \(passed) checks passed.")

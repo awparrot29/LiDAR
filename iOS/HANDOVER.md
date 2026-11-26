@@ -1,0 +1,78 @@
+# LidarGait (iPhone app): handover, November 2026
+
+For Alex. This branch (`ios-m1-lidar-feed`) is the native iPhone version of the
+web app's gait path: it records LiDAR + video itself, then measures the joints on
+the phone. It is based on `main` from August and has not touched any of your
+Python work since; it merges onto current `main` with no conflicts (checked
+2026-11-24). `iOS/BUILD_PLAN.md` is the original plan; this note is what
+actually exists and what needs your decision.
+
+## What the app does now
+
+- **Records** the four whole-body tests the web app runs through the torso
+  pipeline: 3.9 Arising from Chair, 3.10 Gait, 3.11 Freezing of Gait,
+  3.12 Postural Stability. Optional empty-room scan first; a self-timer for
+  recording yourself (5/10/15 s spoken countdown, the rear torch flashes for the
+  last 3 s, optional auto-stop).
+- **Edit recording** before processing: crop the start/end (Auto keeps the
+  longest stretch with the whole body in view) and rotate (Auto detects a phone
+  held sideways or upside down from the pictures).
+- **Processes on the phone**: Apple's 2D body detector for the joints, LiDAR for
+  the depth, then the 18 CSVs in **your current format** (csvout.py:
+  `3.10_left_knee.csv`, header row, `time_s` first).
+- **Shows** the video, a 3D stick figure (follow the body, or fixed axes
+  measured from the camera, styled like skeleton3d.py), charts and a Diagnosis
+  page (frames tracked, usable depth, why frames were rejected).
+- Recordings are Stray Scanner bundles, so the web app can process them too.
+
+## Decisions that are yours
+
+1. **Camera-only vs LiDAR as the main method.** Your measurements (no-LiDAR wins
+   20-10 on rigid segments, distance 0.99x, r = 0.984; LiDAR fails silently at
+   home) point to camera-only first. The app is LiDAR-first. Nobody has compared
+   them on the same app recordings yet.
+2. **Smoothing.** The web app averages each joint's depth over 9 frames (150 ms).
+   You measured that this halves real joint speed (p99 1.78 vs 3.74 m/s). The app
+   deliberately never smooths: impossible samples are dropped, missing ones are
+   written as `nan`, never filled in, because 4-6 Hz tremor and freezing onset are
+   the signal. So app and web app won't match frame for frame.
+3. **Hand, foot, spine and rest-tremor tests** (next stage). The plan is Apple's
+   hand detector (21 points, like MediaPipe Hands) with your rules: background
+   rejection off for hands, 25 cm depth-extent limit. Feet and spine have no
+   Apple equivalent (would need RTMPose-WholeBody / SpinePose converted to run on
+   the phone). Your call on all of it before it's built.
+4. **`imu.csv` changed** (2026-11-26). It used to hold the camera's facing
+   direction, which is why `sessiongeom.py` read every iPhone recording as
+   landscape. New recordings hold gravity in Stray Scanner's layout and units
+   (about -9.8 m/s² on y in portrait). Recordings made before that date will still
+   be mis-oriented by the web app.
+
+## Measured, so far
+
+On the repo's `example/sample_session.zip`, app vs web app on the same walk:
+identical file names, headers, frame count and time column; joint positions
+within a median of 2-3.5 cm on every joint. The app loses ~4% of frames where
+the person is partly out of view (Apple's 2D detector reports only what it sees).
+On real app recordings, sideways shake is down to 3.5-4 mm per frame (median) and
+limb lengths vary 12-14%. **Not done:** anything against ground truth (tape
+measure, known distances), and nothing on impaired movement or real tremor.
+
+## Running and checking it
+
+- Build/install: see `iOS/tools/README.md` and the commands in git history.
+  Free developer account: the install expires every 7 days and needs a rebuild.
+- Tests, before any deploy: `iOS/tools/tests/run_tests.sh` (61 checks, seconds)
+  and `--regression` (the whole pipeline on the sample walk, ~1.5 min).
+- Run the app's own pipeline on any Stray Scanner recording on a Mac:
+  `iOS/tools/stray_to_session.py` + `iOS/tools/mac_runner/run.sh`.
+- Developer builds can process a recording on the phone without tapping:
+  put a `dev_commands.json` in the app's Documents (see `SessionStore.swift`).
+
+## Known open problems
+
+- The live preview assumes the phone is upright, so the live checks (and the
+  crop suggestion) are weaker for sideways recordings.
+- After the switch to the 2D detector, the right hip-to-knee length varied more
+  on one August walk (57% -> 74%). Not investigated.
+- A processed recording can't be re-cropped on the phone (raw depth is deleted
+  after processing; the depth PNGs remain, so this is fixable).

@@ -1,4 +1,5 @@
 import Foundation
+import simd
 import ImageIO
 
 /// One recorded session on disk.
@@ -13,7 +14,8 @@ import ImageIO
 ///       depth/000000.png     16-bit grayscale, millimetres
 ///       confidence/000000.png 8-bit grayscale, ARKit 0/1/2
 ///       camera_matrix.csv    3x3 intrinsics for the native RGB frame
-///       imu.csv              accelerometer, used to infer how it was held
+///       imu.csv              gravity in the phone's frame, m/s² (Stray Scanner's a_x,a_y,a_z);
+///                            before 2026-11-26 the camera's facing direction instead
 ///       joints.csv           frame,joint,x,y,z  (our addition, ignored by Python)
 ///       data/<joint>.csv     the 18 analysis CSVs (12 XYZ + 6 angle)
 ///       session.json         manifest
@@ -355,5 +357,21 @@ enum RecordingRotation {
         case 3:  return .up
         default: return .right
         }
+    }
+}
+
+/// Gravity as a phone accelerometer at rest reads it (m/s², phone frame:
+/// x right, y toward the top, z out of the screen), from ARKit's camera pose.
+/// Written to imu.csv in Stray Scanner's layout; see FrameWriter.
+enum DeviceGravity {
+    static let standard: Float = 9.80665
+
+    /// ARKit's camera axes on the phone (ARCamera.transform docs): x from the
+    /// top toward the bottom (= phone -y), z out of the screen (= phone +z),
+    /// y = phone +x. Gravity in camera axes is -(c0.y, c1.y, c2.y) for camera
+    /// axes c0...c2 in the gravity-aligned world (y up); in the phone's axes
+    /// that is (-c1.y, c0.y, -c2.y).
+    static func accelerometer(cameraTransform t: simd_float4x4) -> SIMD3<Float> {
+        SIMD3<Float>(-t.columns.1.y, t.columns.0.y, -t.columns.2.y) * standard
     }
 }

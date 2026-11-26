@@ -365,7 +365,7 @@ final class LivePoseTracker {
 /// Recordings are often made with the phone on its side, and the body
 /// detector only works on an upright person (2026-11-26_11-57-09, filmed
 /// sideways and not rotated: 210 of 311 frames tracked; rotated: 311). The
-/// sensor-orientation data the app saves can't tell (imu.csv holds the
+/// sensor-orientation data in recordings before 2026-11-26 can't tell (their imu.csv holds the
 /// camera's facing direction, not gravity), so this looks at the pictures:
 /// for a handful of frames it runs the 2D body detector in each of the four
 /// orientations and counts a frame for an orientation only when it finds a

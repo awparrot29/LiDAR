@@ -43,7 +43,8 @@ final class FrameWriter {
 
     private var depthHandle: FileHandle?
     private var confidenceHandle: FileHandle?
-    private var imuRows: [String] = ["timestamp,a_x,a_y,a_z"]
+    /// Stray Scanner's header, so the web app reads the file the same way.
+    private var imuRows: [String] = ["timestamp, a_x, a_y, a_z"]
 
     private(set) var frameCount = 0
     private(set) var droppedFrames = 0
@@ -111,9 +112,22 @@ final class FrameWriter {
             for i in confidenceScratch.indices { confidenceScratch[i] = 2 }
         }
 
-        let accel = frame.camera.transform.columns.2
-        let imuRow = String(format: "%.6f,%.6f,%.6f,%.6f",
-                            frame.timestamp, accel.x, accel.y, accel.z)
+        // Gravity in the phone's own frame, in m/s², as Stray Scanner's
+        // accelerometer column reads at rest (about -9.8 on y when held
+        // upright in portrait). The web app's sessiongeom.py decides portrait
+        // vs landscape from which in-plane axis carries it.
+        //
+        // Until 2026-11-26 this wrote camera.transform.columns.2, the
+        // direction the camera faces: no roll in it, so the web app read every
+        // iPhone recording as landscape.
+        //
+        // ARKit's camera axes on the phone (ARCamera.transform docs): x from
+        // the top toward the bottom (= phone -y), z out of the screen
+        // (= phone +z), y = phone +x. Gravity in camera axes is
+        // -(c0.y, c1.y, c2.y) for camera axes c0...c2 in the gravity-aligned
+        // world; re-expressed in the phone's axes that is (-c1.y, c0.y, -c2.y).
+        let a = DeviceGravity.accelerometer(cameraTransform: frame.camera.transform)
+        let imuRow = String(format: "%.6f, %.6f, %.6f, %.6f", frame.timestamp, a.x, a.y, a.z)
 
         let depthBytes = depthScratch.withUnsafeBufferPointer { Data(buffer: $0) }
         let confBytes = confidenceScratch.withUnsafeBufferPointer { Data(buffer: $0) }
