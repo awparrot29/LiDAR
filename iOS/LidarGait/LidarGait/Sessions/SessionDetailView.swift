@@ -21,6 +21,8 @@ struct SessionDetailView: View {
     @State private var exportURL: URL?
     @State private var exportFailed: String?
     @State private var processFailed: String?
+    /// The last test used, the default for a recording with none chosen yet.
+    @AppStorage("testID") private var lastTestID: String = MDSTest.gait.rawValue
     @State private var showCrop = false
 
     /// The store's current copy: it changes once a "Process recording" run
@@ -70,9 +72,11 @@ struct SessionDetailView: View {
             if !current.isProcessed { processPanel }
         }
         .sheet(isPresented: $showCrop) {
-            EditRecordingView(session: current, test: current.test,
+            EditRecordingView(session: current,
+                     test: current.testChosen ? current.test : (MDSTest(rawValue: lastTestID) ?? .gait),
                      onProcess: { range, rotation, test in
                          showCrop = false
+                         lastTestID = test.rawValue
                          Task {
                              do {
                                  try await store.process(current, test: test, crop: range, rotation: rotation)
@@ -102,7 +106,7 @@ struct SessionDetailView: View {
                     .background(.orange)
             }
         }
-        .navigationTitle("\(session.test.rawValue) · \(session.startedAt.formatted(date: .abbreviated, time: .shortened))")
+        .navigationTitle("\(current.testChosen ? current.test.rawValue : "New") · \(session.startedAt.formatted(date: .abbreviated, time: .shortened))")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -478,7 +482,7 @@ struct DiagnosticsBanner: View {
     var body: some View {
         Section {
             if let m = manifest {
-                LabeledContent("Test") { Text(m.test.label) }
+                LabeledContent("Test") { Text(m.testID == nil && m.processedAt == nil ? "Not chosen yet" : m.test.label) }
                 LabeledContent("Usable depth") {
                     Text(m.confidenceUsable.map { String(format: "%.0f%%", $0 * 100) } ?? "not checked")
                         .foregroundStyle(m.captureWarning != nil ? Color.orange : Color.primary)

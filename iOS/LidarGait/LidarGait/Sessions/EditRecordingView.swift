@@ -32,6 +32,7 @@ struct EditRecordingView: View {
     /// Which MDS-UPDRS test this recording is: chosen here, after crop and
     /// rotate, so recording itself needs no setup.
     @State private var chosenTest: MDSTest = .gait
+    @State private var showTestPicker = false
     /// What automatic detection found (nil: not run, or nothing clear), and
     /// whether it is still running.
     @State private var detectedRotation: Int?
@@ -139,28 +140,11 @@ struct EditRecordingView: View {
 
     // MARK: - Test
 
-    /// The test, grouped as the web app's dropdown. Toe tapping and posture
-    /// are listed but can't be chosen: they need keypoints Apple's on-device
-    /// models don't have.
+    /// The test, grouped as the web app's dropdown. Opens as a list page
+    /// rather than a pop-up menu: a menu of 20 tests opening from the bottom
+    /// of the screen is hard to scroll without picking one by accident.
     private var testMenu: some View {
-        Menu {
-            ForEach(MDSTest.groups, id: \.name) { group in
-                Section(group.name) {
-                    ForEach(group.tests) { test in
-                        Button {
-                            chosenTest = test
-                        } label: {
-                            if test == chosenTest {
-                                Label(test.label, systemImage: "checkmark")
-                            } else {
-                                Text(test.label)
-                            }
-                        }
-                        .disabled(!test.isOnPhone)
-                    }
-                }
-            }
-        } label: {
+        Button { showTestPicker = true } label: {
             HStack {
                 Image(systemName: chosenTest.isHand ? "hand.raised" : "figure.walk")
                 VStack(alignment: .leading, spacing: 1) {
@@ -168,14 +152,16 @@ struct EditRecordingView: View {
                     Text(chosenTest.label).font(.callout.weight(.semibold)).lineLimit(1)
                 }
                 Spacer()
-                Image(systemName: "chevron.up.chevron.down").font(.caption)
+                Text("Change").font(.caption)
+                Image(systemName: "chevron.right").font(.caption)
             }
             .padding(10)
             .background(RoundedRectangle(cornerRadius: 10).fill(Color.secondary.opacity(0.12)))
         }
-        // Keep the web app's order even though the menu opens upward.
-        .menuOrder(.fixed)
         .foregroundStyle(.primary)
+        .sheet(isPresented: $showTestPicker) {
+            TestPicker(selection: $chosenTest)
+        }
     }
 
     // MARK: - Strip
@@ -363,5 +349,50 @@ struct EditRecordingView: View {
             }
         }
         return times.sorted()
+    }
+}
+
+/// The list of tests, grouped as the web app's dropdown; tests the phone
+/// can't do are shown greyed with the reason.
+@available(iOS 17.0, *)
+struct TestPicker: View {
+    @Binding var selection: MDSTest
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(MDSTest.groups, id: \.name) { group in
+                    Section(group.name) {
+                        ForEach(group.tests) { test in
+                            Button {
+                                selection = test
+                                dismiss()
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(test.label)
+                                        if case .notOnPhone(let reason) = test.kind {
+                                            Text(reason).font(.caption).foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    Spacer()
+                                    if test == selection {
+                                        Image(systemName: "checkmark").foregroundStyle(.tint)
+                                    }
+                                }
+                            }
+                            .foregroundStyle(test.isOnPhone ? .primary : .secondary)
+                            .disabled(!test.isOnPhone)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Which test?")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            }
+        }
     }
 }

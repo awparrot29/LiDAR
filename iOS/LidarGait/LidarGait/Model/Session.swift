@@ -34,6 +34,10 @@ struct Session: Identifiable, Hashable {
     var resolvedFramesKnown = true
     /// The MDS-UPDRS item recorded. Sessions from before the picker are Gait.
     var test: MDSTest = .gait
+    /// False for a new recording whose test hasn't been chosen yet (it is
+    /// chosen on Edit recording, at processing). Then `test` is only a
+    /// placeholder and must not be shown.
+    var testChosen = true
     /// Set when the capture check found the depth sensor's confidence
     /// unusable; see SessionManifest.captureWarning.
     var captureWarning: String?

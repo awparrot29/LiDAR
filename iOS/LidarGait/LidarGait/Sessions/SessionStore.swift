@@ -141,6 +141,7 @@ final class SessionStore: ObservableObject {
                        resolvedFrames: manifest.resolvedFrames,
                        resolvedFramesKnown: manifest.resolvedFramesCounted != false,
                        test: manifest.test,
+                       testChosen: manifest.testID != nil || manifest.processedAt != nil,
                        captureWarning: manifest.captureWarning)
     }
 

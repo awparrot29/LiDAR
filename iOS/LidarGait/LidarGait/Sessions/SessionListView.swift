@@ -38,7 +38,7 @@ struct SessionListView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(session.startedAt.formatted(date: .abbreviated, time: .shortened))
                 .font(.headline)
-            Text(session.test.label)
+            Text(session.testChosen ? session.test.label : "Test chosen when processed")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             HStack(spacing: 10) {
