@@ -9,9 +9,13 @@ actually exists and what needs your decision.
 
 ## What the app does now
 
-- **Records** the four whole-body tests the web app runs through the torso
-  pipeline: 3.9 Arising from Chair, 3.10 Gait, 3.11 Freezing of Gait,
-  3.12 Postural Stability. Optional empty-room scan first; a self-timer for
+- **Measures 17 of the web app's 20 tests**, chosen on Edit recording after
+  crop and rotate: the whole-body ones (3.8a/b without foot points, 3.9-3.12,
+  3.17) and all ten hand tests (3.4-3.6, 3.15, 3.16) with a hand pipeline
+  after your hand profile (Apple's 21 hand points, 5x5 minimum depth, no
+  background rejection, 25 cm depth-extent limit, your 15 angles and file
+  names). 3.7 Toe Tapping and 3.13 Posture are listed but not available: they
+  need toe/heel and spine keypoints Apple's models don't have. Optional empty-room scan first; a self-timer for
   recording yourself (5/10/15 s spoken countdown, the rear torch flashes for the
   last 3 s, optional auto-stop).
 - **Edit recording** before processing: crop the start/end (Auto keeps the
@@ -36,11 +40,11 @@ actually exists and what needs your decision.
    deliberately never smooths: impossible samples are dropped, missing ones are
    written as `nan`, never filled in, because 4-6 Hz tremor and freezing onset are
    the signal. So app and web app won't match frame for frame.
-3. **Hand, foot, spine and rest-tremor tests** (next stage). The plan is Apple's
-   hand detector (21 points, like MediaPipe Hands) with your rules: background
-   rejection off for hands, 25 cm depth-extent limit. Feet and spine have no
-   Apple equivalent (would need RTMPose-WholeBody / SpinePose converted to run on
-   the phone). Your call on all of it before it's built.
+3. **The hand tests were built (2026-11-26) following your hand profile**; check
+   it matches what you intended, especially picking the hand by side (a = right)
+   and the 25 cm limit. Not yet compared with your pipeline on a real close-up
+   hand recording. Feet (3.7, and heel/toe points for 3.8) and spine (3.13) would
+   need RTMPose-WholeBody / SpinePose converted to run on the phone: your call.
 4. **`imu.csv` changed** (2026-11-26). It used to hold the camera's facing
    direction, which is why `sessiongeom.py` read every iPhone recording as
    landscape. New recordings hold gravity in Stray Scanner's layout and units
