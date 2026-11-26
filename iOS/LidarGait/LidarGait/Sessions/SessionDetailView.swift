@@ -19,6 +19,7 @@ struct SessionDetailView: View {
     @State private var exportURL: URL?
     @State private var exportFailed: String?
     @State private var processFailed: String?
+    @State private var showCrop = false
 
     /// The store's current copy: it changes once a "Process recording" run
     /// finishes, while `session` is the snapshot this screen was opened with.
@@ -56,6 +57,21 @@ struct SessionDetailView: View {
         }
         .safeAreaInset(edge: .bottom) {
             if !current.isProcessed { processPanel }
+        }
+        .sheet(isPresented: $showCrop) {
+            CropView(session: current, test: current.test,
+                     onProcess: { range in
+                         showCrop = false
+                         Task {
+                             do {
+                                 try await store.process(current, crop: range)
+                                 loadSeries()
+                             } catch {
+                                 processFailed = error.localizedDescription
+                             }
+                         }
+                     },
+                     onLater: { showCrop = false })
         }
         .alert("Couldn't process this recording", isPresented: Binding(
             get: { processFailed != nil }, set: { if !$0 { processFailed = nil } })) {
@@ -150,14 +166,7 @@ struct SessionDetailView: View {
                     .font(.callout)
                     .multilineTextAlignment(.center)
                 Button {
-                    Task {
-                        do {
-                            try await store.process(current)
-                            loadSeries()
-                        } catch {
-                            processFailed = error.localizedDescription
-                        }
-                    }
+                    showCrop = true
                 } label: {
                     Label("Process recording (\(current.test.label))", systemImage: "gearshape.2")
                         .frame(maxWidth: .infinity)
@@ -454,6 +463,13 @@ struct DiagnosticsBanner: View {
                         .foregroundStyle(m.captureWarning != nil ? Color.orange : Color.primary)
                 }
                 LabeledContent("Frames recorded") { Text("\(m.frameCount)") }
+                LabeledContent("Part processed") {
+                    let r = m.processedRange, fps = Swift.max(m.frameRate, 1)
+                    Text(r.count == m.frameCount
+                         ? "whole recording"
+                         : String(format: "%.1f–%.1f s of %.1f s", Double(r.lowerBound) / fps,
+                                  Double(r.upperBound) / fps, Double(m.frameCount) / fps))
+                }
                 LabeledContent("Capture rate") { Text(String(format: "%.1f fps", m.frameRate)) }
                 LabeledContent("Dropped by encoder") { Text("\(m.droppedFrames)") }
                 LabeledContent("Frames tracked") {

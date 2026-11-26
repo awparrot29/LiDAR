@@ -97,11 +97,23 @@ struct SessionManifest: Codable {
     var confidenceUsable: Double?
     /// Plain-language problem found by the capture check, nil when fine.
     var captureWarning: String?
+    /// The part of the recording processed (frames, end exclusive), chosen on
+    /// the crop screen. Nil means the whole recording. Output files then
+    /// cover only this part, with time_s starting at 0 at `trimStart`.
+    var trimStart: Int?
+    var trimEnd: Int?
     /// False for manifests written before `resolvedFrames` existed, where the
     /// 0 it decodes to means "not counted", not "nothing tracked".
     var resolvedFramesCounted: Bool?
 
     var test: MDSTest { testID.flatMap(MDSTest.init(rawValue:)) ?? .gait }
+
+    /// Frames to process: the crop if one was chosen, else everything.
+    var processedRange: Range<Int> {
+        let start = Swift.max(0, Swift.min(trimStart ?? 0, frameCount))
+        let end = Swift.max(start, Swift.min(trimEnd ?? frameCount, frameCount))
+        return start..<end
+    }
 
     var id: String
     var startedAt: Date
@@ -201,6 +213,8 @@ extension SessionManifest {
         testID = try c.decodeIfPresent(String.self, forKey: .testID)
         confidenceUsable = try c.decodeIfPresent(Double.self, forKey: .confidenceUsable)
         captureWarning = try c.decodeIfPresent(String.self, forKey: .captureWarning)
+        trimStart = try c.decodeIfPresent(Int.self, forKey: .trimStart)
+        trimEnd = try c.decodeIfPresent(Int.self, forKey: .trimEnd)
         depthScale = try value(.depthScale, defaults.depthScale)
         hasBackground = try value(.hasBackground, defaults.hasBackground)
         backgroundFrameCount = try value(.backgroundFrameCount, defaults.backgroundFrameCount)
@@ -219,5 +233,92 @@ extension SessionManifest {
         relocatedSamples = try value(.relocatedSamples, defaults.relocatedSamples)
         prunedJointsByName = try value(.prunedJointsByName, defaults.prunedJointsByName)
         droppedFrames = try value(.droppedFrames, defaults.droppedFrames)
+    }
+}
+
+// MARK: - Crop
+
+/// One live-preview check during recording (~10 per second), saved as
+/// `live_quality.csv` so a crop can be suggested the moment recording stops,
+/// before the minute-long post-hoc pass.
+struct LiveQualitySample: Equatable {
+    enum Status: String { case ok, tooClose = "too_close", rejected, noBody = "no_body" }
+    /// Index of the recorded frame this check was run on.
+    var frame: Int
+    /// Joints whose image point was inside the frame, of 12.
+    var jointsInView: Int
+    /// Median joint distance, metres; nil when nothing was measured.
+    var distance: Float?
+    var status: Status
+
+    static let fileName = "live_quality.csv"
+
+    static func write(_ samples: [LiveQualitySample], to sessionURL: URL) throws {
+        let rows = ["frame,joints_in_view,distance_m,status"] + samples.map {
+            "\($0.frame),\($0.jointsInView),\($0.distance.map { String(format: "%.3f", $0) } ?? "nan"),\($0.status.rawValue)"
+        }
+        try rows.joined(separator: "\n").write(to: sessionURL.appendingPathComponent(fileName),
+                                               atomically: true, encoding: .utf8)
+    }
+
+    static func read(from sessionURL: URL) -> [LiveQualitySample] {
+        guard let text = try? String(contentsOf: sessionURL.appendingPathComponent(fileName), encoding: .utf8)
+        else { return [] }
+        return text.split(separator: "\n").dropFirst().compactMap { line in
+            let f = line.split(separator: ",", omittingEmptySubsequences: false)
+            guard f.count >= 4, let frame = Int(f[0]), let joints = Int(f[1]),
+                  let status = Status(rawValue: String(f[3])) else { return nil }
+            let d = Float(f[2]).flatMap { $0.isFinite ? $0 : nil }
+            return LiveQualitySample(frame: frame, jointsInView: joints, distance: d, status: status)
+        }
+    }
+}
+
+/// Suggests which part of a recording to keep: the longest stretch where the
+/// whole body is in view (all 12 joints), the person is far enough away for
+/// the legs to be in frame, and the checks accept the body.
+///
+/// Walking toward the camera, the end of a walk is the usual problem: below
+/// about a metre the legs leave the frame and Vision guesses them, which is
+/// what produced the "weird" last seconds in the 2026-11-25 recordings. The
+/// start often has nobody in view yet, because the person was walking from
+/// the phone to the start spot.
+enum CropSuggestion {
+    /// Closer than this, the feet are out of frame at walking framing.
+    static let minimumDistance: Float = 1.0
+    /// Short dropouts inside a good stretch don't split it.
+    static let allowedGap: Double = 0.5
+    /// A suggestion shorter than this isn't worth making.
+    static let minimumLength: Double = 1.0
+
+    static func isGood(_ s: LiveQualitySample) -> Bool {
+        s.status == .ok && s.jointsInView >= Joint.allCases.count
+            && (s.distance ?? 0) >= minimumDistance
+    }
+
+    /// Frame range to keep (end exclusive), or nil when there is no usable
+    /// stretch to suggest.
+    static func suggest(_ samples: [LiveQualitySample], frameCount: Int, frameRate: Double) -> Range<Int>? {
+        let fps = frameRate > 0 ? frameRate : 60
+        let gapFrames = Int(allowedGap * fps)
+        let good = samples.filter(isGood).map(\.frame).filter { $0 >= 0 && $0 < frameCount }.sorted()
+        guard let first = good.first else { return nil }
+
+        var best = first...first
+        var run = first...first
+        for frame in good.dropFirst() {
+            if frame - run.upperBound <= gapFrames {
+                run = run.lowerBound...frame
+            } else {
+                run = frame...frame
+            }
+            if run.count > best.count { best = run }
+        }
+        // Extend to the next sample's spacing (~0.1 s) at each end: the
+        // checks sample every few frames, so the stretch really starts a
+        // little before its first good sample and ends a little after its last.
+        let pad = Int(0.1 * fps)
+        let range = Swift.max(0, best.lowerBound - pad)..<Swift.min(frameCount, best.upperBound + pad + 1)
+        return Double(range.count) / fps >= minimumLength ? range : nil
     }
 }

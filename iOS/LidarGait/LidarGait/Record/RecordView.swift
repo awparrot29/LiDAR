@@ -13,6 +13,8 @@ struct RecordView: View {
     /// processing itself is tracked by the store (store.processingID).
     @State private var isFinishing = false
     @State private var result: RecordingResult?
+    /// The recording waiting on the crop screen.
+    @State private var cropSession: Session?
     @State private var showCalibration = false
     @AppStorage("depthScale") private var depthScale: Double = 1.0
     @AppStorage("maxSubjectDistance") private var maxSubjectDistance: Double = 5.0
@@ -34,10 +36,12 @@ struct RecordView: View {
     /// replaces: every recording now ends with a plain statement of how it went.
     enum RecordingResult: Identifiable {
         case saved(tracked: Int, frames: Int, test: MDSTest)
+        case later
         case failed(String)
         var id: String {
             switch self {
             case .saved(let t, let f, _): return "saved-\(t)-\(f)"
+            case .later:                  return "later"
             case .failed(let m):          return "failed-\(m)"
             }
         }
@@ -140,6 +144,17 @@ struct RecordView: View {
             Button("Record another", role: .cancel) { result = nil }
         } message: {
             Text(resultMessage)
+        }
+        .sheet(item: $cropSession) { session in
+            CropView(session: session, test: selectedTest,
+                     onProcess: { range in
+                         cropSession = nil
+                         Task { await process(session, crop: range) }
+                     },
+                     onLater: {
+                         cropSession = nil
+                         result = .later
+                     })
         }
         .sheet(isPresented: $showCalibration) {
             CalibrationView(coordinator: coordinator,
@@ -459,8 +474,8 @@ struct RecordView: View {
         }
     }
 
-    /// Stop, then run the post-hoc pose pass. This is where the CSVs get
-    /// written — nothing analytical happens during the walk itself.
+    /// Stop, then choose the part to keep on the crop screen; processing
+    /// (the post-hoc pose pass that writes the CSVs) starts from there.
     private func finishRecording() async {
         isFinishing = true
         let session = await coordinator.stopRecording()
@@ -469,10 +484,19 @@ struct RecordView: View {
             result = .failed("The recording couldn't be saved.")
             return
         }
+        // Save which test this was now, so "Later" on the crop screen keeps
+        // it for processing from Sessions.
+        if var manifest = SessionStore.manifest(at: session.url) {
+            manifest.testID = selectedTest.rawValue
+            try? SessionStore.write(manifest, to: session.url)
+        }
+        store.reload()
+        cropSession = session
+    }
+
+    private func process(_ session: Session, crop: Range<Int>) async {
         do {
-            // The test choice is saved first, so the files are named for it
-            // (3.9_left_knee.csv) and a retry from Sessions keeps it.
-            let done = try await store.process(session, test: selectedTest)
+            let done = try await store.process(session, test: selectedTest, crop: crop)
             // Only adopt a measurement we actually believe for the live
             // overlay; a fallback guess shouldn't become sticky.
             if let outcome = done.outcome, outcome.isConfident {
@@ -481,7 +505,7 @@ struct RecordView: View {
             }
             captureWarning = done.manifest.captureWarning
             result = .saved(tracked: done.manifest.resolvedFrames,
-                            frames: done.manifest.frameCount, test: done.manifest.test)
+                            frames: done.manifest.processedRange.count, test: done.manifest.test)
         } catch {
             result = .failed(error.localizedDescription)
         }
@@ -490,6 +514,7 @@ struct RecordView: View {
     private var resultTitle: String {
         switch result {
         case .saved(let tracked, _, _): return tracked == 0 ? "No body found" : "Recording saved"
+        case .later:                    return "Saved for later"
         case .failed:                   return "Couldn't finish processing"
         case nil:                       return ""
         }
@@ -506,6 +531,8 @@ struct RecordView: View {
             // person is still there to record again.
             if let warning = captureWarning { text += "\n\n⚠️ " + warning }
             return text
+        case .later:
+            return "The recording is saved but not processed. Open it in Sessions and tap Process recording when you're ready."
         case .failed(let message):
             return message + "\n\nThe recording itself is saved. Open it in Sessions and tap Process recording to try again."
         case nil:

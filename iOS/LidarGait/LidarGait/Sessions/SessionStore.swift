@@ -32,17 +32,21 @@ final class SessionStore: ObservableObject {
     /// Pass `test` to label the recording (the record screen does); the
     /// choice is saved before processing starts, so a retry keeps it.
     @discardableResult
-    func process(_ session: Session, test: MDSTest? = nil) async throws
+    func process(_ session: Session, test: MDSTest? = nil, crop: Range<Int>? = nil) async throws
         -> (manifest: SessionManifest, outcome: GeometryResolver.Outcome?) {
         guard processingID == nil else { throw SessionProcessor.ProcessError.alreadyProcessing }
         guard var manifest = Self.manifest(at: session.url) else { throw SessionProcessor.ProcessError.noManifest }
         guard FileManager.default.fileExists(atPath: session.depthBinURL.path) else {
             throw SessionProcessor.ProcessError.depthUnavailable
         }
-        if let test {
-            manifest.testID = test.rawValue
-            try Self.write(manifest, to: session.url)
+        if let test { manifest.testID = test.rawValue }
+        if let crop {
+            // The whole recording is stored as no crop.
+            let whole = crop.lowerBound <= 0 && crop.upperBound >= manifest.frameCount
+            manifest.trimStart = whole ? nil : crop.lowerBound
+            manifest.trimEnd = whole ? nil : crop.upperBound
         }
+        if test != nil || crop != nil { try Self.write(manifest, to: session.url) }
 
         processingID = session.id
         processingMessage = "Starting…"

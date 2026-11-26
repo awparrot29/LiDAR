@@ -68,6 +68,9 @@ final class ARSessionCoordinator: NSObject, ObservableObject, ARSessionDelegate 
     private var writer: FrameWriter?
     private var sessionURL: URL?
     private var recordingStart: TimeInterval?
+    /// Live-preview checks made while recording, saved as live_quality.csv
+    /// for the crop screen's suggestion. Main thread only.
+    private var liveQuality: [LiveQualitySample] = []
     private var lastHUDUpdate: TimeInterval = 0
     /// Reused depth scratch for the live overlay, sized on the first frame.
     private var liveDepth: [UInt16] = []
@@ -182,6 +185,7 @@ final class ARSessionCoordinator: NSObject, ObservableObject, ARSessionDelegate 
             writer = try FrameWriter(config: config)
             sessionURL = url
             recordingStart = frame.timestamp
+            liveQuality = []
             recordedFrames = 0
             elapsed = 0
             isRecording = true
@@ -216,6 +220,8 @@ final class ARSessionCoordinator: NSObject, ObservableObject, ARSessionDelegate 
             manifest.backgroundCameraDrift = cameraDrift
             manifest.startedAt = Date().addingTimeInterval(-manifest.duration)
             try SessionStore.write(manifest, to: url)
+            // Not fatal if it fails: the crop screen just has no suggestion.
+            try? LiveQualitySample.write(liveQuality, to: url)
             self.writer = nil
             self.sessionURL = nil
             return SessionStore.session(at: url)
@@ -290,6 +296,9 @@ final class ARSessionCoordinator: NSObject, ObservableObject, ARSessionDelegate 
         // rejection as the post-hoc pass, so what the user sees on screen is
         // what will survive into the CSVs.
         if poseTracker.isDue(at: frame.timestamp) {
+            // Which recorded frame this check describes (the one just
+            // appended), so the crop suggestion lines up with the recording.
+            let recordedIndex = writer.map { $0.frameCount - 1 }
             copyDepthMillimetres(depthData.depthMap, into: &liveDepth)
             let geometry = FrameGeometry(fx: frame.camera.intrinsics[0][0],
                                          fy: frame.camera.intrinsics[1][1],
@@ -307,9 +316,23 @@ final class ARSessionCoordinator: NSObject, ObservableObject, ARSessionDelegate 
                               timestamp: frame.timestamp,
                               orientation: PoseExtractor.orientation(for: .portrait)) { [weak self] result in
                 DispatchQueue.main.async {
-                    self?.livePose = result.points
-                    self?.isTrackingBody = !result.points.isEmpty
-                    self?.poseRejection = result.rejection
+                    guard let self else { return }
+                    self.livePose = result.points
+                    self.isTrackingBody = !result.points.isEmpty
+                    self.poseRejection = result.rejection
+                    if self.isRecording, let recordedIndex, recordedIndex >= 0 {
+                        let status: LiveQualitySample.Status
+                        switch result.rejection {
+                        case nil where !result.points.isEmpty: status = .ok
+                        case nil:                              status = .noBody
+                        case .tooClose?:                       status = .tooClose
+                        default:                               status = .rejected
+                        }
+                        self.liveQuality.append(LiveQualitySample(frame: recordedIndex,
+                                                                  jointsInView: result.jointsInView,
+                                                                  distance: result.distance,
+                                                                  status: status))
+                    }
                 }
             }
         }

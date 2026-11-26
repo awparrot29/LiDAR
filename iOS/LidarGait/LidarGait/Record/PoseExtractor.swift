@@ -257,6 +257,17 @@ final class LivePoseTracker {
     struct Result {
         var points: [Joint: CGPoint]
         var rejection: PoseValidator.Rejection?
+        /// Joints whose image point lies inside the frame (of 12). Fewer
+        /// means part of the body is out of view.
+        var jointsInView = 0
+        /// Median distance of the measured joints, metres; nil when none.
+        var distance: Float?
+    }
+
+    /// Joints inside the frame, with a small margin: a point on the very
+    /// edge is usually one the detector is guessing.
+    static func jointsInView(_ points: [Joint: CGPoint]) -> Int {
+        points.values.filter { (0.01...0.99).contains($0.x) && (0.01...0.99).contains($0.y) }.count
     }
 
     private let extractor = PoseExtractor()
@@ -319,6 +330,9 @@ final class LivePoseTracker {
             }
 
             let pruned = self.validator.prune(metric).kept
+            let inView = Self.jointsInView(observation.imagePoints)
+            let zs = metric.values.map(\.z).filter { $0 > 0 && $0.isFinite }.sorted()
+            let distance = zs.isEmpty ? nil : zs[zs.count / 2]
 
             if let rejection = self.validator.reject(positions: pruned,
                                                      confidence: observation.confidence,
@@ -329,7 +343,7 @@ final class LivePoseTracker {
                 // is probably still where they were, and forgetting them lets
                 // the next background flicker through unchallenged. The
                 // allowance grows with time instead, so it can't lock them out.
-                completion(Result(points: [:], rejection: rejection))
+                completion(Result(points: [:], rejection: rejection, jointsInView: inView, distance: distance))
                 return
             }
 
@@ -338,7 +352,7 @@ final class LivePoseTracker {
             // Only draw the joints that survived, so the overlay shows what
             // is actually being measured.
             let drawn = observation.imagePoints.filter { pruned[$0.key] != nil }
-            completion(Result(points: drawn, rejection: nil))
+            completion(Result(points: drawn, rejection: nil, jointsInView: inView, distance: distance))
         }
     }
 

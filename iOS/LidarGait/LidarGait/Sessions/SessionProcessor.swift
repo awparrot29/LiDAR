@@ -176,9 +176,16 @@ final class SessionProcessor {
                                    frameCount: manifest.backgroundFrameCount)
             : nil
 
+        // The crop chosen on the crop screen (the whole recording if none).
+        // Frames outside it are skipped by the pose pass and left out of
+        // every output file, which then reads as if recording began at the
+        // crop: time_s starts at 0 at trimStart.
+        let range = manifest.processedRange
+
         // 1. Pose over the recorded video.
         let observations = try await detectPose(session: session,
                                                 frameCount: manifest.frameCount,
+                                                range: range,
                                                 onProgress: onProgress)
 
         // 2. Work out how the depth buffer actually lines up with Vision's
@@ -222,7 +229,9 @@ final class SessionProcessor {
         let dt = Float(1.0 / Swift.max(manifest.frameRate, 1))
 
         for i in 0..<observations.count {
+            // Read every frame (depth.bin is sequential), keep only the crop.
             let frame = try depths.frame(at: i)
+            guard range.contains(i) else { continue }
             if let frame, frame.confidenceMeasured {
                 for k in 0..<frame.depth.count where frame.depth[k] > 0 && frame.confidence[k] > 0 {
                     usablePixels += 1
@@ -320,7 +329,7 @@ final class SessionProcessor {
         prunedJointCount = prunedJoints.values.reduce(0, +)
         prunedJointsByName = Dictionary(uniqueKeysWithValues:
             prunedJoints.map { ($0.key.csvName, $0.value) })
-        let frameCount = observations.count
+        let frameCount = range.count
 
         // 3. Angles and detrended z.
         var angles: [Joint: [Float]] = [:]
@@ -351,7 +360,7 @@ final class SessionProcessor {
 
     // MARK: - Pose pass
 
-    private func detectPose(session: Session, frameCount: Int,
+    private func detectPose(session: Session, frameCount: Int, range: Range<Int>,
                             onProgress: @escaping (Progress) -> Void) async throws -> [PoseExtractor.Observation?] {
         let asset = AVURLAsset(url: session.rgbURL)
         guard let track = try await asset.loadTracks(withMediaType: .video).first else {
@@ -376,6 +385,10 @@ final class SessionProcessor {
             // The recording is portrait-locked, so the stored frames need the
             // same 90-degree stand-up the web app applies. Depth is rotated
             // to match in FrameGeometry.
+            guard range.contains(results.count) else {
+                results.append(nil)   // outside the crop: not worth a pose pass
+                continue
+            }
             let observation = try? extractor.detect(pixelBuffer: buffer, orientation: .right)
             results.append(observation ?? nil)
             if results.count % 10 == 0 {

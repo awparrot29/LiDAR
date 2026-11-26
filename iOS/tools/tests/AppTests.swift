@@ -216,6 +216,60 @@ func testUnprojectIsSubPixel() {
     check(near(a.z, 2), "depth is passed through")
 }
 
+// MARK: - Crop
+
+func testCropSuggestion() throws {
+    // A 9 s walk at 60 fps, checked every 6 frames: nobody in view for 2 s,
+    // a good stretch to 6 s with a 0.3 s dropout, then too close.
+    var samples: [LiveQualitySample] = []
+    for frame in stride(from: 0, to: 540, by: 6) {
+        let t = Double(frame) / 60
+        switch t {
+        case ..<2:           samples.append(.init(frame: frame, jointsInView: 0, distance: nil, status: .noBody))
+        case 4.0..<4.3:      samples.append(.init(frame: frame, jointsInView: 9, distance: 2.0, status: .ok))
+        case ..<6:           samples.append(.init(frame: frame, jointsInView: 12, distance: Float(3.0 - (t - 2) * 0.4), status: .ok))
+        default:             samples.append(.init(frame: frame, jointsInView: 7, distance: 0.8, status: .tooClose))
+        }
+    }
+    let r = CropSuggestion.suggest(samples, frameCount: 540, frameRate: 60)
+    check(r != nil, "a walk with a good middle gets a suggestion")
+    if let r {
+        check(abs(r.lowerBound - 120) <= 8, "crop starts when the whole body comes into view, ~2 s (got \(r.lowerBound))")
+        check(abs(r.upperBound - 360) <= 10, "crop ends before the person gets too close, ~6 s (got \(r.upperBound))")
+    }
+    // A long dropout splits the walk; the longer part wins.
+    let split = samples.map { s -> LiveQualitySample in
+        var s = s; if (240..<300).contains(s.frame) { s.status = .rejected }; return s }
+    let r2 = CropSuggestion.suggest(split, frameCount: 540, frameRate: 60)
+    // Good 2.0-3.9 s (114 frames) beats good 5.0-6.0 s (54 frames).
+    check(r2.map { abs($0.lowerBound - 120) <= 8 && $0.upperBound <= 250 } == true,
+          "a 1 s dropout splits it and the longer stretch is kept (got \(String(describing: r2)))")
+    // Too close throughout: nothing to suggest.
+    let close = samples.map { s -> LiveQualitySample in var s = s; s.distance = 0.7; return s }
+    check(CropSuggestion.suggest(close, frameCount: 540, frameRate: 60) == nil, "no usable stretch means no suggestion")
+    check(CropSuggestion.suggest([], frameCount: 540, frameRate: 60) == nil, "no live checks means no suggestion")
+
+    // live_quality.csv round trip.
+    let session = try temporarySession()
+    defer { try? FileManager.default.removeItem(at: session.url) }
+    try LiveQualitySample.write(samples, to: session.url)
+    check(LiveQualitySample.read(from: session.url) == samples.map { s -> LiveQualitySample in
+        var s = s; s.distance = s.distance.map { (($0 * 1000).rounded()) / 1000 }; return s },
+          "live_quality.csv reads back what was written")
+
+    // The crop is saved in the manifest and clamps to the recording.
+    var m = SessionManifest(id: "t", startedAt: Date(), duration: 9, frameCount: 540, frameRate: 60,
+                            depthWidth: 256, depthHeight: 192, rgbWidth: 1920, rgbHeight: 1440,
+                            fx: 1, fy: 1, cx: 1, cy: 1, processedAt: nil)
+    check(m.processedRange == 0..<540, "no crop means the whole recording")
+    m.trimStart = 120; m.trimEnd = 9999
+    check(m.processedRange == 120..<540, "a crop past the end is clamped")
+    let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
+    let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
+    let back = try dec.decode(SessionManifest.self, from: enc.encode(m))
+    check(back.trimStart == 120 && back.trimEnd == 9999, "crop fields survive saving and loading")
+}
+
 // MARK: - Capture check
 
 func testCaptureCheck() {
@@ -238,6 +292,7 @@ struct AppTests {
             try testLegacyCSVsStillOpen()
             try testOldManifestsDecode()
             try testManifestWithoutTrackedCount()
+            try testCropSuggestion()
         } catch {
             failures.append("threw: \(error)")
         }
