@@ -91,8 +91,6 @@ struct RecordView: View {
                     }
                 }
                 Spacer()
-                testPicker
-                    .padding(.bottom, 8)
                 controls
             }
             .padding()
@@ -147,9 +145,10 @@ struct RecordView: View {
         }
         .sheet(item: $cropSession) { session in
             EditRecordingView(session: session, test: selectedTest,
-                     onProcess: { range, rotation in
+                     onProcess: { range, rotation, test in
                          cropSession = nil
-                         Task { await process(session, crop: range, rotation: rotation) }
+                         testID = test.rawValue   // start from it next time
+                         Task { await process(session, crop: range, rotation: rotation, test: test) }
                      },
                      onLater: {
                          cropSession = nil
@@ -232,27 +231,6 @@ struct RecordView: View {
         .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
         .foregroundStyle(.white)
         .font(.caption)
-    }
-
-    /// Which MDS-UPDRS item is being recorded. All four use the same
-    /// whole-body pipeline; the choice names the output files and the session.
-    private var testPicker: some View {
-        Menu {
-            Picker("MDS-UPDRS test", selection: $testID) {
-                ForEach(MDSTest.allCases) { test in
-                    Text(test.label).tag(test.rawValue)
-                }
-            }
-        } label: {
-            Label(selectedTest.label, systemImage: "list.bullet.clipboard")
-                .font(.callout.weight(.medium))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(.black.opacity(0.55), in: Capsule())
-        }
-        .disabled(coordinator.isRecording || isBusy || countdown != nil)
-        .opacity(coordinator.isRecording ? 0.4 : 1)
     }
 
     /// For recording yourself: a countdown long enough to walk to the start
@@ -484,19 +462,14 @@ struct RecordView: View {
             result = .failed("The recording couldn't be saved.")
             return
         }
-        // Save which test this was now, so "Later" on the crop screen keeps
-        // it for processing from Sessions.
-        if var manifest = SessionStore.manifest(at: session.url) {
-            manifest.testID = selectedTest.rawValue
-            try? SessionStore.write(manifest, to: session.url)
-        }
+        // The test is chosen on the Edit recording screen, which opens next.
         store.reload()
         cropSession = session
     }
 
-    private func process(_ session: Session, crop: Range<Int>, rotation: Int) async {
+    private func process(_ session: Session, crop: Range<Int>, rotation: Int, test: MDSTest) async {
         do {
-            let done = try await store.process(session, test: selectedTest, crop: crop, rotation: rotation)
+            let done = try await store.process(session, test: test, crop: crop, rotation: rotation)
             // Only adopt a measurement we actually believe for the live
             // overlay; a fallback guess shouldn't become sticky.
             // (Not from a recording rotated on the edit screen: the live view

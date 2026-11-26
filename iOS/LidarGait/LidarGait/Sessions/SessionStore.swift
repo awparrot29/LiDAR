@@ -66,6 +66,25 @@ final class SessionStore: ObservableObject {
             reload()
         }
 
+        if case .notOnPhone(let why) = manifest.test.kind {
+            throw SessionProcessor.ProcessError.notOnPhone(why)
+        }
+        // Hand tests have their own pipeline (the web app's hand profile).
+        if manifest.test.isHand {
+            let hands = HandProcessor()
+            try await hands.process(session: session, manifest: manifest) { [weak self] progress in
+                Task { @MainActor in
+                    switch progress {
+                    case .pose(let frame, let total): self?.processingMessage = "Finding the hand  \(frame) / \(total)"
+                    case .measuring:                  self?.processingMessage = "Measuring joints…"
+                    }
+                }
+            }
+            hands.record(into: &manifest)
+            try Self.write(manifest, to: session.url)
+            return (manifest, nil)
+        }
+
         let processor = SessionProcessor()
         _ = try await processor.process(session: session, manifest: manifest) { [weak self] progress in
             Task { @MainActor in

@@ -16,8 +16,9 @@ import AVKit
 @available(iOS 17.0, *)
 struct EditRecordingView: View {
     let session: Session
+    /// The test to start from (the last one used, or the recording's own).
     let test: MDSTest
-    var onProcess: (_ crop: Range<Int>, _ rotation: Int) -> Void
+    var onProcess: (_ crop: Range<Int>, _ rotation: Int, _ test: MDSTest) -> Void
     var onLater: () -> Void
 
     @State private var samples: [LiveQualitySample] = []
@@ -28,6 +29,9 @@ struct EditRecordingView: View {
     @State private var start: Double = 0
     @State private var end: Double = 1
     @State private var rotation = 0
+    /// Which MDS-UPDRS test this recording is: chosen here, after crop and
+    /// rotate, so recording itself needs no setup.
+    @State private var chosenTest: MDSTest = .gait
     /// What automatic detection found (nil: not run, or nothing clear), and
     /// whether it is still running.
     @State private var detectedRotation: Int?
@@ -107,15 +111,18 @@ struct EditRecordingView: View {
                 .buttonStyle(.bordered)
                 .labelStyle(.titleAndIcon)
 
+                testMenu
+
                 Button {
                     player?.pause()
-                    onProcess(Int(start.rounded())..<Int(end.rounded()), rotation)
+                    onProcess(Int(start.rounded())..<Int(end.rounded()), rotation, chosenTest)
                 } label: {
-                    Label("Process \(test.label)", systemImage: "gearshape.2")
+                    Label("Process", systemImage: "gearshape.2")
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 4)
                 }
                 .buttonStyle(.borderedProminent)
+                .disabled(!chosenTest.isOnPhone)
             }
             .padding()
             .navigationTitle("Edit recording")
@@ -128,6 +135,47 @@ struct EditRecordingView: View {
         }
         .interactiveDismissDisabled()
         .task { await load() }
+    }
+
+    // MARK: - Test
+
+    /// The test, grouped as the web app's dropdown. Toe tapping and posture
+    /// are listed but can't be chosen: they need keypoints Apple's on-device
+    /// models don't have.
+    private var testMenu: some View {
+        Menu {
+            ForEach(MDSTest.groups, id: \.name) { group in
+                Section(group.name) {
+                    ForEach(group.tests) { test in
+                        Button {
+                            chosenTest = test
+                        } label: {
+                            if test == chosenTest {
+                                Label(test.label, systemImage: "checkmark")
+                            } else {
+                                Text(test.label)
+                            }
+                        }
+                        .disabled(!test.isOnPhone)
+                    }
+                }
+            }
+        } label: {
+            HStack {
+                Image(systemName: chosenTest.isHand ? "hand.raised" : "figure.walk")
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Test").font(.caption2).foregroundStyle(.secondary)
+                    Text(chosenTest.label).font(.callout.weight(.semibold)).lineLimit(1)
+                }
+                Spacer()
+                Image(systemName: "chevron.up.chevron.down").font(.caption)
+            }
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: 10).fill(Color.secondary.opacity(0.12)))
+        }
+        // Keep the web app's order even though the menu opens upward.
+        .menuOrder(.fixed)
+        .foregroundStyle(.primary)
     }
 
     // MARK: - Strip
@@ -200,6 +248,9 @@ struct EditRecordingView: View {
     // MARK: - Behaviour
 
     private var explanation: String {
+        if chosenTest.isHand {
+            return "Auto-crop looks for a whole body, so for a hand test drag the white handles to keep the part where the hand is doing the test."
+        }
         if samples.isEmpty {
             return "No live checks were saved for this recording, so there's no suggestion. Drag the white handles to cut the start or end; Rotate if the phone wasn't upright."
         }
@@ -257,6 +308,7 @@ struct EditRecordingView: View {
         frameCount = max(manifest.frameCount, 1)
         frameRate = manifest.frameRate > 0 ? manifest.frameRate : 60
         rotation = manifest.rotation
+        chosenTest = manifest.testID.flatMap(MDSTest.init(rawValue:)) ?? test
         samples = LiveQualitySample.read(from: session.url)
         suggestion = CropSuggestion.suggest(samples, frameCount: frameCount, frameRate: frameRate)
         let initial = suggestion ?? manifest.processedRange

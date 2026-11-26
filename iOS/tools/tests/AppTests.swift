@@ -63,8 +63,31 @@ func testDetrend() {
 // MARK: - MDS-UPDRS tests and file names (the web app's csvout.py rules)
 
 func testNaming() {
-    check(MDSTest.allCases.map(\.rawValue) == ["3.9", "3.10", "3.11", "3.12"],
-          "the four whole-body tests use the web app's ids")
+    // The web app's app.py TEST_TO_KIND, copied: every id, and which pipeline
+    // measures it ("hand" -> hand, torso/rest_tremor/foot -> body on the phone,
+    // toe_tap/spine -> not on the phone).
+    let webKinds: [String: String] = [
+        "3.4a": "hand", "3.4b": "hand", "3.5a": "hand", "3.5b": "hand", "3.6a": "hand", "3.6b": "hand",
+        "3.7a": "toe_tap", "3.7b": "toe_tap", "3.8a": "foot", "3.8b": "foot",
+        "3.9": "torso", "3.10": "torso", "3.11": "torso", "3.12": "torso", "3.13": "spine",
+        "3.15a": "hand", "3.15b": "hand", "3.16a": "hand", "3.16b": "hand", "3.17": "rest_tremor"]
+    check(Set(MDSTest.allCases.map(\.rawValue)) == Set(webKinds.keys), "all 20 of the web app's test ids, no others")
+    for test in MDSTest.allCases {
+        let web = webKinds[test.rawValue] ?? "?"
+        switch test.kind {
+        case .hand(let right):
+            check(web == "hand" && right == test.rawValue.hasSuffix("a"), "\(test.rawValue): hand, a = right hand")
+        case .body:
+            check(["torso", "rest_tremor", "foot"].contains(web), "\(test.rawValue): whole-body pipeline (web: \(web))")
+        case .notOnPhone:
+            check(["toe_tap", "spine"].contains(web), "\(test.rawValue): not on the phone only for toe/spine models")
+        }
+    }
+    check(MDSTest.groups.flatMap(\.tests).count == 20, "the picker lists every test once")
+    check(HandJoint.allCases.count == 21 && HandAngle.all.count == 15 && HandJoint.bones.count == 21,
+          "hand profile: 21 landmarks, 15 angles, 21 bones, as profiles.py")
+    check(HandJoint.indexTip.fileStem(.fingerTapRight) == "3.4a_index_tip", "hand file name like the web app's")
+    check(HandAngle.all[4].fileStem(.posturalTremorLeft) == "3.15b_index_PIP_angle", "hand angle file name")
     check(MDSTest.gait.label == "3.10 · Gait", "label matches the web app's dropdown")
     check(Joint.leftKnee.fileStem(.gait) == "3.10_left_knee", "joint file stem")
     check(Joint.rightAnkle.fileStem(.arising) == "3.9_right_ankle", "file stem follows the session's test")

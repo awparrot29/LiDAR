@@ -12,5 +12,5 @@ xcrun swiftc -O -parse-as-library -sdk "$SDK" -target arm64-apple-ios18.0-macabi
   -Fsystem "$IOS/System/Library/Frameworks" -I "$IOS/usr/lib/swift" -L "$IOS/usr/lib/swift" \
   -o "$OUT" "$HERE/MacRunner.swift" \
   "$APP"/Model/*.swift "$APP/Sessions/SessionProcessor.swift" "$APP/Sessions/SessionStore.swift" \
-  "$APP/Sessions/Detrender.swift" "$APP/Sessions/AngleCalculator.swift" "$APP/Record/PoseExtractor.swift"
+  "$APP/Sessions/Detrender.swift" "$APP/Sessions/AngleCalculator.swift" "$APP/Record/PoseExtractor.swift" "$APP/Sessions/HandProcessor.swift"
 exec "$OUT" "$@"

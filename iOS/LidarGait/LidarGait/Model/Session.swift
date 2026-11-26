@@ -60,29 +60,95 @@ struct Session: Identifiable, Hashable {
     var confidenceBinURL: URL { url.appendingPathComponent("confidence.bin") }
 }
 
-/// The MDS-UPDRS Part 3 items this app records. All four use the whole-body
-/// (torso) tracking the web app uses for them (app.py: 3.9-3.12 -> torso), so
-/// the pipeline is identical and only the label and file prefix change, as on
-/// the web app. The raw value is the web app's test id.
+/// The MDS-UPDRS Part 3 items, with the web app's ids and labels (app.py
+/// TEST_TO_KIND / TEST_LABELS). The raw value is the web app's test id and
+/// prefixes every output file, as csvout.py names them.
+///
+/// `kind` says which pipeline measures it, mirroring the web app's profiles
+/// (motion-analysis/profiles.py): the whole-body pipeline (its torso and
+/// rest_tremor profiles, and the body part of its foot profile), the hand
+/// pipeline (its hand profile), or not on the phone yet: toe tapping needs
+/// toe keypoints and posture needs spine keypoints, which Apple's on-device
+/// models don't provide (the web app uses RTMPose-WholeBody and SpinePose).
 enum MDSTest: String, CaseIterable, Codable, Identifiable {
+    case fingerTapRight = "3.4a", fingerTapLeft = "3.4b"
+    case handMovementsRight = "3.5a", handMovementsLeft = "3.5b"
+    case pronationRight = "3.6a", pronationLeft = "3.6b"
+    case toeTapRight = "3.7a", toeTapLeft = "3.7b"
+    case legAgilityRight = "3.8a", legAgilityLeft = "3.8b"
     case arising = "3.9"
     case gait = "3.10"
     case freezing = "3.11"
     case postural = "3.12"
+    case posture = "3.13"
+    case posturalTremorRight = "3.15a", posturalTremorLeft = "3.15b"
+    case kineticTremorRight = "3.16a", kineticTremorLeft = "3.16b"
+    case restTremor = "3.17"
+
+    enum Kind: Equatable {
+        case body
+        /// `right` for the web app's "a" tests, left for "b".
+        case hand(right: Bool)
+        /// Needs keypoints Apple's models don't have; the reason is shown.
+        case notOnPhone(String)
+    }
 
     var id: String { rawValue }
 
-    /// The web app's label (app.py).
+    var kind: Kind {
+        switch self {
+        case .fingerTapRight, .handMovementsRight, .pronationRight, .posturalTremorRight, .kineticTremorRight:
+            return .hand(right: true)
+        case .fingerTapLeft, .handMovementsLeft, .pronationLeft, .posturalTremorLeft, .kineticTremorLeft:
+            return .hand(right: false)
+        case .toeTapRight, .toeTapLeft:
+            return .notOnPhone("needs toe and heel points, which Apple's body models don't have")
+        case .posture:
+            return .notOnPhone("needs spine points (the web app uses SpinePose)")
+        case .legAgilityRight, .legAgilityLeft, .arising, .gait, .freezing, .postural, .restTremor:
+            return .body
+        }
+    }
+
+    var isHand: Bool { if case .hand = kind { return true }; return false }
+    var isOnPhone: Bool { if case .notOnPhone = kind { return false }; return true }
+
+    /// The web app's label (app.py TEST_LABELS).
     var title: String {
         switch self {
-        case .arising:  return "Arising from Chair"
-        case .gait:     return "Gait"
-        case .freezing: return "Freezing of Gait"
-        case .postural: return "Postural Stability"
+        case .fingerTapRight:      return "Finger Tapping – Right Hand"
+        case .fingerTapLeft:       return "Finger Tapping – Left Hand"
+        case .handMovementsRight:  return "Hand Movements – Right Hand"
+        case .handMovementsLeft:   return "Hand Movements – Left Hand"
+        case .pronationRight:      return "Pronation-Supination – Right Hand"
+        case .pronationLeft:       return "Pronation-Supination – Left Hand"
+        case .toeTapRight:         return "Toe Tapping – Right Foot"
+        case .toeTapLeft:          return "Toe Tapping – Left Foot"
+        case .legAgilityRight:     return "Leg Agility – Right Leg"
+        case .legAgilityLeft:      return "Leg Agility – Left Leg"
+        case .arising:             return "Arising from Chair"
+        case .gait:                return "Gait"
+        case .freezing:            return "Freezing of Gait"
+        case .postural:            return "Postural Stability"
+        case .posture:             return "Posture"
+        case .posturalTremorRight: return "Postural Tremor – Right Hand"
+        case .posturalTremorLeft:  return "Postural Tremor – Left Hand"
+        case .kineticTremorRight:  return "Kinetic Tremor – Right Hand"
+        case .kineticTremorLeft:   return "Kinetic Tremor – Left Hand"
+        case .restTremor:          return "Rest Tremor – All Limbs"
         }
     }
 
     var label: String { "\(rawValue) · \(title)" }
+
+    /// Grouped as the web app's dropdown groups them.
+    static let groups: [(name: String, tests: [MDSTest])] = [
+        ("Whole body", [.arising, .gait, .freezing, .postural, .restTremor, .legAgilityRight, .legAgilityLeft]),
+        ("Hands", [.fingerTapRight, .fingerTapLeft, .handMovementsRight, .handMovementsLeft,
+                   .pronationRight, .pronationLeft, .posturalTremorRight, .posturalTremorLeft,
+                   .kineticTremorRight, .kineticTremorLeft]),
+        ("Not on the phone yet", [.toeTapRight, .toeTapLeft, .posture]),
+    ]
 }
 
 /// On-disk manifest. Kept separate from `Session` so extra fields can be

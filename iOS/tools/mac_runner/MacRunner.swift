@@ -30,6 +30,25 @@ struct MacRunner {
         } else {
             print("detected rotation: none")
         }
+        if manifest.test.isHand {
+            let hands = HandProcessor()
+            let started = Date()
+            do {
+                try await hands.process(session: session, manifest: manifest) { progress in
+                    if case .pose(let frame, let total) = progress, frame % 100 == 0 { print("  hand pose \(frame)/\(total)") }
+                }
+                var updated = manifest
+                hands.record(into: &updated)
+                try SessionStore.write(updated, to: url)
+                print(String(format: "done in %.0f s", Date().timeIntervalSince(started)))
+                print("test: \(manifest.test.label)")
+                print("frames: \(updated.processedRange.count), resolved: \(updated.resolvedFrames), gaps: \(updated.gapSamples), dropped beyond 25 cm: \(updated.prunedJoints), no hand: \(updated.rejectionSummary["no hand found"] ?? 0)")
+                print("capture check: " + (updated.confidenceUsable.map { String(format: "%.1f%% of depth usable", $0 * 100) } ?? "n/a"))
+            } catch {
+                print("processing failed: \(error)"); exit(1)
+            }
+            return
+        }
         let processor = SessionProcessor()
         let started = Date()
         do {

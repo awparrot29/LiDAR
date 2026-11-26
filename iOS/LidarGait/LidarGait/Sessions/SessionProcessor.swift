@@ -506,6 +506,7 @@ final class SessionProcessor {
         case depthUnavailable
         case noManifest
         case alreadyProcessing
+        case notOnPhone(String)
 
         var errorDescription: String? {
             switch self {
@@ -513,6 +514,7 @@ final class SessionProcessor {
             case .depthUnavailable:  return "The raw depth data for this recording is no longer on the phone, so it can't be processed again."
             case .noManifest:        return "The recording's session.json is missing or unreadable."
             case .alreadyProcessing: return "Another recording is being processed. Try again when it finishes."
+            case .notOnPhone(let why): return "This test can't be measured on the phone yet: it \(why)."
             }
         }
     }

@@ -13,6 +13,8 @@ struct SessionDetailView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var series: GaitSeries?
+    /// Hand tests' joints, when the recording is a hand test.
+    @State private var handSeries: HandSeries?
     @State private var loadFailed = false
     @State private var showShare = false
     @State private var showDeleteConfirmation = false
@@ -27,7 +29,16 @@ struct SessionDetailView: View {
 
     var body: some View {
         Group {
-            if let series {
+            if let handSeries {
+                TabView {
+                    VideoTab(session: current)
+                        .tabItem { Label("Video", systemImage: "play.rectangle") }
+                    HandPlaybackView(series: handSeries)
+                        .tabItem { Label("Hand figure", systemImage: "hand.raised") }
+                    DiagnosticsView(session: current)
+                        .tabItem { Label("Diagnosis", systemImage: "stethoscope") }
+                }
+            } else if let series {
                 TabView {
                     VideoTab(session: session)
                         .tabItem { Label("Video", systemImage: "play.rectangle") }
@@ -60,11 +71,11 @@ struct SessionDetailView: View {
         }
         .sheet(isPresented: $showCrop) {
             EditRecordingView(session: current, test: current.test,
-                     onProcess: { range, rotation in
+                     onProcess: { range, rotation, test in
                          showCrop = false
                          Task {
                              do {
-                                 try await store.process(current, crop: range, rotation: rotation)
+                                 try await store.process(current, test: test, crop: range, rotation: rotation)
                                  loadSeries()
                              } catch {
                                  processFailed = error.localizedDescription
@@ -145,6 +156,12 @@ struct SessionDetailView: View {
     }
 
     private func loadSeries() {
+        if current.test.isHand {
+            handSeries = HandSeries.load(session: current, frameRate: current.frameRate)
+            series = nil
+            loadFailed = handSeries == nil
+            return
+        }
         let loaded = GaitSeries.load(session: current, frameRate: current.frameRate)
         series = loaded
         loadFailed = loaded == nil
@@ -168,7 +185,7 @@ struct SessionDetailView: View {
                 Button {
                     showCrop = true
                 } label: {
-                    Label("Edit & process (\(current.test.label))", systemImage: "slider.horizontal.below.rectangle")
+                    Label("Edit & process", systemImage: "slider.horizontal.below.rectangle")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
