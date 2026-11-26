@@ -15,7 +15,8 @@ actually exists and what needs your decision.
   after your hand profile (Apple's 21 hand points, 5x5 minimum depth, no
   background rejection, 25 cm depth-extent limit, your 15 angles and file
   names). 3.7 Toe Tapping and 3.13 Posture are listed but not available: they
-  need toe/heel and spine keypoints Apple's models don't have. Optional empty-room scan first; a self-timer for
+  need toe/heel and spine keypoints Apple's models don't have.
+- **Records** with an optional empty-room scan first, and a self-timer for
   recording yourself (5/10/15 s spoken countdown, the rear torch flashes for the
   last 3 s, optional auto-stop).
 - **Edit recording** before processing: crop the start/end (Auto keeps the
@@ -65,7 +66,7 @@ measure, known distances), and nothing on impaired movement or real tremor.
 
 - Build/install: see `iOS/tools/README.md` and the commands in git history.
   Free developer account: the install expires every 7 days and needs a rebuild.
-- Tests, before any deploy: `iOS/tools/tests/run_tests.sh` (61 checks, seconds)
+- Tests, before any deploy: `iOS/tools/tests/run_tests.sh` (85 checks, seconds)
   and `--regression` (the whole pipeline on the sample walk, ~1.5 min).
 - Run the app's own pipeline on any Stray Scanner recording on a Mac:
   `iOS/tools/stray_to_session.py` + `iOS/tools/mac_runner/run.sh`.
