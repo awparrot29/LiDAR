@@ -127,14 +127,11 @@ struct SkeletonPlaybackView: View {
         .background(.thinMaterial)
     }
 
-    /// What the axes mean, in the units of the CSVs.
+    /// What the box shows, worded as the web app's skeleton movie words it.
     private var axesKey: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("Distances from the phone's camera, metres").fontWeight(.semibold)
-            HStack(spacing: 4) { Circle().fill(.red).frame(width: 7, height: 7); Text("x: left / right") }
-            HStack(spacing: 4) { Circle().fill(.green).frame(width: 7, height: 7); Text("y: up / down") }
-            HStack(spacing: 4) { Circle().fill(.blue).frame(width: 7, height: 7); Text("z: distance from camera") }
-            HStack(spacing: 4) { Circle().fill(.yellow.opacity(0.6)).frame(width: 7, height: 7); Text("path of the hips") }
+            Text("Measured from the phone's camera, metres").fontWeight(.semibold)
+            HStack(spacing: 4) { Circle().fill(.yellow.opacity(0.7)).frame(width: 7, height: 7); Text("path of the hips") }
         }
         .font(.caption2)
         .foregroundStyle(.white.opacity(0.85))
@@ -222,7 +219,7 @@ final class SkeletonScene {
         if reference == .cameraAxes {
             target = (boundsMin + boundsMax) / 2
             let size = boundsMax - boundsMin
-            radius = Swift.max(size.x, size.y, size.z) * 1.3 + 1.5
+            radius = Swift.max(size.x, size.y, size.z) * 1.4 + 1.0
         } else {
             target = .zero
             radius = 3.2
@@ -262,15 +259,18 @@ final class SkeletonScene {
 
     // MARK: - Camera axes
 
-    /// Fixed axes in camera coordinates (the CSVs' frame): origin at the
-    /// phone's camera, x left/right, y up/down, z the distance from the
-    /// camera, ticked every 0.5 m and labelled every metre, spanning the
-    /// whole walk. Plus the path of the hips over the whole recording.
+    /// Axes like the web app's skeleton movie (skeleton3d.py): a box fitted to
+    /// the walk, with equal scale on every axis, "X from camera", "Depth from
+    /// camera" and "Height rel. camera" in metres along three edges, about
+    /// five ticks each, and faint grid lines on the floor and back walls. No
+    /// camera marker and no axes through the phone, as there. Plus the path of
+    /// the hips over the whole recording, so the walk reads against the room.
     private func buildAxes(series: GaitSeries) {
         axesNode.childNodes.forEach { $0.removeFromParentNode() }
 
-        // Scene-space bounds of every measured joint, plus the camera.
-        var lo = SIMD3<Float>(repeating: 0), hi = SIMD3<Float>(repeating: 0)
+        // Scene-space bounds of every measured joint (scene = x, -y, -z).
+        var lo = SIMD3<Float>(repeating: .greatestFiniteMagnitude)
+        var hi = SIMD3<Float>(repeating: -.greatestFiniteMagnitude)
         var trail: [SIMD3<Float>] = []
         for i in 0..<series.frameCount {
             for joint in Joint.allCases {
@@ -285,78 +285,79 @@ final class SkeletonScene {
                 trail.append(SIMD3<Float>(c.x, -c.y, -c.z))
             }
         }
-        // Round out to the next half metre so the axes end on a tick.
-        lo = (lo / 0.5).rounded(.down) * 0.5 - 0.5
-        hi = (hi / 0.5).rounded(.up) * 0.5 + 0.5
+        guard lo.x <= hi.x else { return }
+        // A little room around the walk, as matplotlib leaves.
+        lo -= 0.15; hi += 0.15
         boundsMin = lo; boundsMax = hi
 
-        func axis(from a: SIMD3<Float>, to b: SIMD3<Float>, color: UIColor) {
-            let node = SCNNode(geometry: SCNCylinder(radius: 0.012, height: 1))
+        let edgeColor = UIColor(white: 0.75, alpha: 1)
+        let gridColor = UIColor(white: 0.45, alpha: 0.5)
+        func line(_ a: SIMD3<Float>, _ b: SIMD3<Float>, _ color: UIColor, _ radius: CGFloat) {
+            let node = SCNNode(geometry: SCNCylinder(radius: radius, height: 1))
             node.geometry?.firstMaterial?.diffuse.contents = color
             node.geometry?.firstMaterial?.lightingModel = .constant
             axesNode.addChildNode(node)
             place(node, from: a, to: b)
         }
-        func tick(at p: SIMD3<Float>, color: UIColor, label: String?) {
-            let dot = SCNNode(geometry: SCNSphere(radius: label == nil ? 0.018 : 0.03))
-            dot.geometry?.firstMaterial?.diffuse.contents = color
-            dot.geometry?.firstMaterial?.lightingModel = .constant
-            dot.simdPosition = p
-            axesNode.addChildNode(dot)
-            if let label { text(label, at: p + SIMD3<Float>(0.06, 0.06, 0), color: color, size: 0.17) }
-        }
-        func text(_ string: String, at p: SIMD3<Float>, color: UIColor, size: CGFloat) {
+        func text(_ string: String, at p: SIMD3<Float>, size: CGFloat, color: UIColor = .white) {
             let t = SCNText(string: string, extrusionDepth: 0)
-            t.font = .systemFont(ofSize: 1, weight: .semibold)
+            t.font = .systemFont(ofSize: 1, weight: .medium)
             t.flatness = 0.05
             t.firstMaterial?.diffuse.contents = color
             t.firstMaterial?.lightingModel = .constant
             let node = SCNNode(geometry: t)
+            // Centre the text on its anchor.
+            let (mn, mx) = node.boundingBox
+            node.pivot = SCNMatrix4MakeTranslation((mn.x + mx.x) / 2, (mn.y + mx.y) / 2, 0)
             node.scale = SCNVector3(size, size, size)
             node.simdPosition = p
             node.constraints = [SCNBillboardConstraint()]   // always faces the viewer
             axesNode.addChildNode(node)
         }
-        func ticks(_ range: ClosedRange<Float>, _ point: (Float) -> SIMD3<Float>, _ color: UIColor,
-                   _ name: (Float) -> String) {
-            var v = (range.lowerBound / 0.5).rounded(.up) * 0.5
-            while v <= range.upperBound + 0.001 {
-                if abs(v) > 0.001 {
-                    let whole = abs(v.truncatingRemainder(dividingBy: 1)) < 0.001
-                    tick(at: point(v), color: color, label: whole ? name(v) : nil)
-                }
-                v += 0.5
-            }
+        /// About five evenly spaced, round tick values across a range.
+        func ticks(_ a: Float, _ b: Float) -> [Float] {
+            let raw = (b - a) / 5
+            let step = [0.1, 0.2, 0.25, 0.5, 1, 2, 5].map(Float.init).first { $0 >= raw } ?? 10
+            var v = (a / step).rounded(.up) * step, out: [Float] = []
+            while v <= b + 0.0001 { out.append(v); v += step }
+            return out
         }
+        func number(_ v: Float) -> String { String(format: abs(v) < 0.05 ? "0" : "%.1f", v) }
 
-        // x and y through the camera; z out from the camera toward the walk.
-        axis(from: [lo.x, 0, 0], to: [hi.x, 0, 0], color: .systemRed)
-        axis(from: [0, lo.y, 0], to: [0, hi.y, 0], color: .systemGreen)
-        axis(from: [0, 0, 0], to: [0, 0, lo.z], color: .systemBlue)
-        ticks(lo.x...hi.x, { [$0, 0, 0] }, .systemRed) { String(format: "%+.0f m", $0) }
-        ticks(lo.y...hi.y, { [0, $0, 0] }, .systemGreen) { String(format: "%+.0f m", $0) }
-        // Scene -z is distance in front of the camera, labelled as a positive distance.
-        ticks(lo.z...0, { [0, 0, $0] }, .systemBlue) { String(format: "%.0f m", -$0) }
-        text("x", at: [hi.x + 0.1, 0, 0], color: .systemRed, size: 0.26)
-        text("y", at: [0, hi.y + 0.1, 0], color: .systemGreen, size: 0.26)
-        text("z (distance)", at: [0, -0.3, lo.z - 0.1], color: .systemBlue, size: 0.22)
+        // The box: twelve edges.
+        let c = [lo, hi]
+        for a in 0..<2 { for b in 0..<2 {
+            line([c[0].x, c[a].y, c[b].z], [c[1].x, c[a].y, c[b].z], edgeColor, 0.004)
+            line([c[a].x, c[0].y, c[b].z], [c[a].x, c[1].y, c[b].z], edgeColor, 0.004)
+            line([c[a].x, c[b].y, c[0].z], [c[a].x, c[b].y, c[1].z], edgeColor, 0.004)
+        } }
 
-        // The phone itself, at the origin, pointing down the z axis.
-        let phone = SCNNode(geometry: SCNBox(width: 0.08, height: 0.16, length: 0.02, chamferRadius: 0.01))
-        phone.geometry?.firstMaterial?.diffuse.contents = UIColor.white
-        axesNode.addChildNode(phone)
-        text("camera", at: [0.08, 0.12, 0], color: .white, size: 0.16)
+        let xs = ticks(lo.x, hi.x), ys = ticks(lo.y, hi.y), zs = ticks(lo.z, hi.z)
+        // Grid on the floor (y = lo), the far wall (z = lo) and the left wall (x = lo).
+        for x in xs { line([x, lo.y, lo.z], [x, lo.y, hi.z], gridColor, 0.002); line([x, lo.y, lo.z], [x, hi.y, lo.z], gridColor, 0.002) }
+        for z in zs { line([lo.x, lo.y, z], [hi.x, lo.y, z], gridColor, 0.002); line([lo.x, lo.y, z], [lo.x, hi.y, z], gridColor, 0.002) }
+        for y in ys { line([lo.x, y, lo.z], [hi.x, y, lo.z], gridColor, 0.002); line([lo.x, y, lo.z], [lo.x, y, hi.z], gridColor, 0.002) }
 
-        // Where the hips went, so the walk reads against fixed ground.
+        // Tick labels and titles along three edges of the floor and a corner.
+        let tickSize: CGFloat = 0.11, titleSize: CGFloat = 0.13
+        for x in xs { text(number(x), at: [x, lo.y - 0.12, hi.z + 0.08], size: tickSize) }
+        text("X from camera (m)", at: [(lo.x + hi.x) / 2, lo.y - 0.32, hi.z + 0.15], size: titleSize)
+        // Depth is shown as a positive distance in front of the camera.
+        for z in zs { text(number(-z), at: [hi.x + 0.12, lo.y - 0.1, z], size: tickSize) }
+        text("Depth from camera (m)", at: [hi.x + 0.75, lo.y - 0.35, (lo.z + hi.z) / 2], size: titleSize)
+        for y in ys { text(number(y), at: [lo.x - 0.14, y, hi.z], size: tickSize) }
+        text("Height rel. camera (m)", at: [lo.x - 0.2, hi.y + 0.18, hi.z], size: titleSize)
+
+        // Where the hips went.
         if trail.count >= 2 {
             let source = SCNGeometrySource(vertices: trail.map { SCNVector3($0.x, $0.y, $0.z) })
             var indices: [Int32] = []
             for k in 1..<trail.count { indices += [Int32(k - 1), Int32(k)] }
             let element = SCNGeometryElement(indices: indices, primitiveType: .line)
-            let line = SCNGeometry(sources: [source], elements: [element])
-            line.firstMaterial?.diffuse.contents = UIColor.systemYellow.withAlphaComponent(0.6)
-            line.firstMaterial?.lightingModel = .constant
-            axesNode.addChildNode(SCNNode(geometry: line))
+            let path = SCNGeometry(sources: [source], elements: [element])
+            path.firstMaterial?.diffuse.contents = UIColor.systemYellow.withAlphaComponent(0.7)
+            path.firstMaterial?.lightingModel = .constant
+            axesNode.addChildNode(SCNNode(geometry: path))
         }
     }
 

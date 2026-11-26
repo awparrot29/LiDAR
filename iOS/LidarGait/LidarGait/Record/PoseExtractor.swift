@@ -2,6 +2,7 @@ import Foundation
 import Vision
 import ARKit
 import CoreVideo
+import AVFoundation
 
 /// Wraps `VNDetectHumanBodyPose3DRequest`, replacing the web app's
 /// pipelandmark.py (MediaPipe 2D pose + manual depth lookup).
@@ -357,4 +358,81 @@ final class LivePoseTracker {
     }
 
     func reset() { previousCentre = nil }
+}
+
+/// Works out how a recording needs turning for the person to stand upright.
+///
+/// Recordings are often made with the phone on its side, and the body
+/// detector only works on an upright person (2026-11-26_11-57-09, filmed
+/// sideways and not rotated: 210 of 311 frames tracked; rotated: 311). The
+/// sensor-orientation data the app saves can't tell (imu.csv holds the
+/// camera's facing direction, not gravity), so this looks at the pictures:
+/// for a handful of frames it runs the 2D body detector in each of the four
+/// orientations and counts a frame for an orientation only when it finds a
+/// body standing upright in it (neck above hips above feet). The detector
+/// sometimes finds a sideways body too; it never finds one standing upright
+/// in the wrong orientation.
+@available(iOS 17.0, *)
+enum RotationDetector {
+    struct Result {
+        /// Extra clockwise quarter turns, as RecordingRotation uses them.
+        var turns: Int
+        /// Frames with an upright body, per orientation (turns -> count).
+        var uprightFrames: [Int: Int]
+        var framesChecked: Int
+    }
+
+    /// - Parameter window: seconds of the video to sample (e.g. the crop);
+    ///   the whole video when nil. Returns nil when no orientation shows an
+    ///   upright body clearly more often than the others.
+    static func detect(videoURL: URL, window: ClosedRange<Double>? = nil,
+                       samples: Int = 10) async -> Result? {
+        let asset = AVURLAsset(url: videoURL)
+        guard let duration = try? await asset.load(.duration).seconds, duration > 0 else { return nil }
+        let generator = AVAssetImageGenerator(asset: asset)
+        // The raw sensor frames, exactly as the pose pass reads them.
+        generator.appliesPreferredTrackTransform = false
+        generator.requestedTimeToleranceBefore = CMTime(value: 1, timescale: 10)
+        generator.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 10)
+        generator.maximumSize = CGSize(width: 960, height: 960)
+
+        let span = window ?? 0...duration
+        let lo = span.lowerBound + (span.upperBound - span.lowerBound) * 0.1
+        let hi = span.lowerBound + (span.upperBound - span.lowerBound) * 0.9
+        var upright: [Int: Int] = [0: 0, 1: 0, 2: 0, 3: 0]
+        var checked = 0
+
+        for k in 0..<samples {
+            let t = samples == 1 ? (lo + hi) / 2 : lo + (hi - lo) * Double(k) / Double(samples - 1)
+            guard let image = try? await generator.image(at: CMTime(seconds: t, preferredTimescale: 600)).image
+            else { continue }
+            checked += 1
+            for turns in 0..<4 where isUpright(in: image, orientation: RecordingRotation.orientation(turns)) {
+                upright[turns, default: 0] += 1
+            }
+        }
+
+        let ranked = upright.sorted { $0.value > $1.value }
+        guard checked > 0, let best = ranked.first, best.value >= Swift.max(2, checked / 3),
+              best.value >= 2 * (ranked.dropFirst().first?.value ?? 0) else { return nil }
+        return Result(turns: best.key, uprightFrames: upright, framesChecked: checked)
+    }
+
+    /// Whether the most confident body in this orientation stands upright:
+    /// in Vision's normalized coordinates (origin bottom-left, y up), neck
+    /// above the hips' root above the feet (ankles, or knees if no ankle).
+    static func isUpright(in image: CGImage, orientation: CGImagePropertyOrientation) -> Bool {
+        let request = VNDetectHumanBodyPoseRequest()
+        let handler = VNImageRequestHandler(cgImage: image, orientation: orientation, options: [:])
+        guard (try? handler.perform([request])) != nil,
+              let body = request.results?.max(by: { $0.confidence < $1.confidence }),
+              let points = try? body.recognizedPoints(.all) else { return false }
+        func y(_ names: [VNHumanBodyPoseObservation.JointName]) -> CGFloat? {
+            let ys = names.compactMap { points[$0] }.filter { $0.confidence > 0.3 }.map(\.location.y)
+            return ys.isEmpty ? nil : ys.reduce(0, +) / CGFloat(ys.count)
+        }
+        guard let neck = y([.neck]), let root = y([.root]),
+              let feet = y([.leftAnkle, .rightAnkle]) ?? y([.leftKnee, .rightKnee]) else { return false }
+        return neck > root + 0.03 && root > feet + 0.03
+    }
 }

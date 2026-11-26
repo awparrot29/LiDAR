@@ -44,5 +44,10 @@ expect(0.8 < end[len(end)//2] < 1.3, f"and walks in to ~1 m (got {end[len(end)//
 nan = sum(1 for r in rows("right_ankle") if r[3] != r[3])
 expect(nan < 80, f"right ankle gaps < 80 frames (got {nan})")
 
+log = sys.argv[1] + ".log"
+if os.path.exists(log):
+    line = next((l for l in open(log) if l.startswith("detected rotation:")), "")
+    expect(line.startswith("detected rotation: 0 "), f"auto-rotate sees the sample as upright ({line.strip() or 'no output'})")
+
 print("Regression: " + ("all checks passed." if not problems else f"{len(problems)} FAILED."))
 sys.exit(1 if problems else 0)

@@ -28,6 +28,10 @@ struct EditRecordingView: View {
     @State private var start: Double = 0
     @State private var end: Double = 1
     @State private var rotation = 0
+    /// What automatic detection found (nil: not run, or nothing clear), and
+    /// whether it is still running.
+    @State private var detectedRotation: Int?
+    @State private var detecting = false
     @State private var player: AVPlayer?
     /// Presentation time of every video frame, so frame i can be shown
     /// exactly: a recording's frames aren't spaced at exactly 1/60 s.
@@ -54,6 +58,10 @@ struct EditRecordingView: View {
                         .padding(8)
                 }
                 .frame(maxHeight: .infinity)
+
+                Text(rotationNote)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(detectedRotation != nil && detectedRotation != 0 ? .orange : .secondary)
 
                 Text(explanation)
                     .font(.callout)
@@ -201,6 +209,19 @@ struct EditRecordingView: View {
         return "Auto keeps the longest part with the whole body in view. Drag the white handles to adjust; Rotate if the phone wasn't upright."
     }
 
+    private var rotationNote: String {
+        if detecting { return "Checking which way up the recording is…" }
+        switch detectedRotation {
+        case nil:
+            return rotation == 0 ? "Rotation: as recorded" : "Rotation: \(rotation * 90)° (set by hand)"
+        case let d? where d == rotation:
+            return d == 0 ? "Upright as recorded (checked automatically)"
+                          : "Phone wasn't upright: rotated \(d * 90)° automatically"
+        case let d?:
+            return "Rotation: \(rotation * 90)° (set by hand; detected \(d * 90)°)"
+        }
+    }
+
     /// Which frame the video is showing, numbered as processing numbers them.
     private var frameCaption: String {
         let f = showing == .start ? Int(start.rounded()) : Int(end.rounded()) - 1
@@ -243,6 +264,20 @@ struct EditRecordingView: View {
         end = Double(max(initial.upperBound, initial.lowerBound + 1))
         frameTimes = await Self.frameTimes(of: session.rgbURL)
         await rebuildPlayer()
+
+        // Unless a rotation was already chosen for this recording, work out
+        // which way up it is: the phone is often held sideways, and the body
+        // detector only works on an upright person.
+        if manifest.rotationQuarterTurns == nil {
+            detecting = true
+            let result = await RotationDetector.detect(videoURL: session.rgbURL)
+            detecting = false
+            detectedRotation = result?.turns
+            if let turns = result?.turns, turns != rotation {
+                rotation = turns
+                await rebuildPlayer()
+            }
+        }
     }
 
     /// The video, turned the way it will be analysed, at the current edge.
