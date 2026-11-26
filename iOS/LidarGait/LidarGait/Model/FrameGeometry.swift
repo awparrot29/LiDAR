@@ -330,8 +330,12 @@ enum GeometryResolver {
     /// exclude a 1.2 m "torso", not to police body shape.
     static let torsoRange: ClosedRange<Float> = 0.25...0.95
 
+    /// - Parameter preferred: the default the resolver holds unless clearly
+    ///   beaten: portrait (`fallback`), or what the edit screen's rotation implies.
     static func resolve(trials: [(points: [Joint: CGPoint], visionZ: [Joint: Float], depth: [UInt16], confidence: [UInt8]?)],
-                        base: FrameGeometry) -> Outcome {
+                        base: FrameGeometry,
+                        preferred: DepthMapping = fallback) -> Outcome {
+        let fallback = preferred
         var scored: [Outcome] = []
 
         for candidate in DepthMapping.allCases {

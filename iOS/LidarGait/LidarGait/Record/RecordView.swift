@@ -146,10 +146,10 @@ struct RecordView: View {
             Text(resultMessage)
         }
         .sheet(item: $cropSession) { session in
-            CropView(session: session, test: selectedTest,
-                     onProcess: { range in
+            EditRecordingView(session: session, test: selectedTest,
+                     onProcess: { range, rotation in
                          cropSession = nil
-                         Task { await process(session, crop: range) }
+                         Task { await process(session, crop: range, rotation: rotation) }
                      },
                      onLater: {
                          cropSession = nil
@@ -494,12 +494,14 @@ struct RecordView: View {
         cropSession = session
     }
 
-    private func process(_ session: Session, crop: Range<Int>) async {
+    private func process(_ session: Session, crop: Range<Int>, rotation: Int) async {
         do {
-            let done = try await store.process(session, test: selectedTest, crop: crop)
+            let done = try await store.process(session, test: selectedTest, crop: crop, rotation: rotation)
             // Only adopt a measurement we actually believe for the live
             // overlay; a fallback guess shouldn't become sticky.
-            if let outcome = done.outcome, outcome.isConfident {
+            // (Not from a recording rotated on the edit screen: the live view
+            // is always portrait.)
+            if let outcome = done.outcome, outcome.isConfident, done.manifest.rotation == 0 {
                 depthMappingRaw = outcome.mapping.rawValue
                 coordinator.depthMapping = outcome.mapping
             }

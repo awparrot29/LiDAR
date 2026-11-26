@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 
 /// One recorded session on disk.
 ///
@@ -102,11 +103,17 @@ struct SessionManifest: Codable {
     /// cover only this part, with time_s starting at 0 at `trimStart`.
     var trimStart: Int?
     var trimEnd: Int?
+    /// Extra clockwise quarter turns chosen on the edit screen, for a phone
+    /// that wasn't held upright. Nil or 0: as recorded (portrait).
+    var rotationQuarterTurns: Int?
     /// False for manifests written before `resolvedFrames` existed, where the
     /// 0 it decodes to means "not counted", not "nothing tracked".
     var resolvedFramesCounted: Bool?
 
     var test: MDSTest { testID.flatMap(MDSTest.init(rawValue:)) ?? .gait }
+
+    /// Quarter turns, normalized to 0...3.
+    var rotation: Int { (((rotationQuarterTurns ?? 0) % 4) + 4) % 4 }
 
     /// Frames to process: the crop if one was chosen, else everything.
     var processedRange: Range<Int> {
@@ -215,6 +222,7 @@ extension SessionManifest {
         captureWarning = try c.decodeIfPresent(String.self, forKey: .captureWarning)
         trimStart = try c.decodeIfPresent(Int.self, forKey: .trimStart)
         trimEnd = try c.decodeIfPresent(Int.self, forKey: .trimEnd)
+        rotationQuarterTurns = try c.decodeIfPresent(Int.self, forKey: .rotationQuarterTurns)
         depthScale = try value(.depthScale, defaults.depthScale)
         hasBackground = try value(.hasBackground, defaults.hasBackground)
         backgroundFrameCount = try value(.backgroundFrameCount, defaults.backgroundFrameCount)
@@ -275,8 +283,9 @@ struct LiveQualitySample: Equatable {
 }
 
 /// Suggests which part of a recording to keep: the longest stretch where the
-/// whole body is in view (all 12 joints), the person is far enough away for
-/// the legs to be in frame, and the checks accept the body.
+/// whole body is in view (all 12 joints) and tracked. Distance is deliberately
+/// not a condition (Jonathan, 2026-11-26): being close only matters through
+/// its effect, which is limbs leaving the frame, and that is checked directly.
 ///
 /// Walking toward the camera, the end of a walk is the usual problem: below
 /// about a metre the legs leave the frame and Vision guesses them, which is
@@ -284,16 +293,13 @@ struct LiveQualitySample: Equatable {
 /// start often has nobody in view yet, because the person was walking from
 /// the phone to the start spot.
 enum CropSuggestion {
-    /// Closer than this, the feet are out of frame at walking framing.
-    static let minimumDistance: Float = 1.0
     /// Short dropouts inside a good stretch don't split it.
     static let allowedGap: Double = 0.5
     /// A suggestion shorter than this isn't worth making.
     static let minimumLength: Double = 1.0
 
     static func isGood(_ s: LiveQualitySample) -> Bool {
-        s.status == .ok && s.jointsInView >= Joint.allCases.count
-            && (s.distance ?? 0) >= minimumDistance
+        (s.status == .ok || s.status == .tooClose) && s.jointsInView >= Joint.allCases.count
     }
 
     /// Frame range to keep (end exclusive), or nil when there is no usable
@@ -320,5 +326,34 @@ enum CropSuggestion {
         let pad = Int(0.1 * fps)
         let range = Swift.max(0, best.lowerBound - pad)..<Swift.min(frameCount, best.upperBound + pad + 1)
         return Double(range.count) / fps >= minimumLength ? range : nil
+    }
+}
+
+// MARK: - Rotation
+
+/// How a recording is stood up for analysis. The phone records sensor-native
+/// landscape frames; held in portrait (the normal case) they need a quarter
+/// turn clockwise. A phone on its side or upside down needs more, and the
+/// body detector only works on an upright person, so the edit screen's
+/// Rotate changes what is analysed, not just what is shown.
+enum RecordingRotation {
+    /// Depth-buffer rotation matching `turns` extra clockwise quarter turns.
+    static func mapping(_ turns: Int) -> DepthMapping {
+        switch ((turns % 4) + 4) % 4 {
+        case 1:  return .rotate180
+        case 2:  return .rotate90CCW
+        case 3:  return .identity
+        default: return .rotate90CW
+        }
+    }
+
+    /// What to tell Vision, for the same turn count.
+    static func orientation(_ turns: Int) -> CGImagePropertyOrientation {
+        switch ((turns % 4) + 4) % 4 {
+        case 1:  return .down
+        case 2:  return .left
+        case 3:  return .up
+        default: return .right
+        }
     }
 }

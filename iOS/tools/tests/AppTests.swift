@@ -244,9 +244,25 @@ func testCropSuggestion() throws {
     // Good 2.0-3.9 s (114 frames) beats good 5.0-6.0 s (54 frames).
     check(r2.map { abs($0.lowerBound - 120) <= 8 && $0.upperBound <= 250 } == true,
           "a 1 s dropout splits it and the longer stretch is kept (got \(String(describing: r2)))")
-    // Too close throughout: nothing to suggest.
+    // Distance is not a condition (2026-11-26): close but whole body in view is kept...
     let close = samples.map { s -> LiveQualitySample in var s = s; s.distance = 0.7; return s }
-    check(CropSuggestion.suggest(close, frameCount: 540, frameRate: 60) == nil, "no usable stretch means no suggestion")
+    check(CropSuggestion.suggest(close, frameCount: 540, frameRate: 60) == r, "being close alone doesn't shorten the crop")
+    let closeWhole = LiveQualitySample(frame: 0, jointsInView: 12, distance: 0.7, status: .tooClose)
+    check(CropSuggestion.isGood(closeWhole), "too close but the whole body in view counts as good")
+    // ...but part of the body out of view throughout leaves nothing to suggest.
+    let partial = samples.map { s -> LiveQualitySample in var s = s; s.jointsInView = 10; return s }
+    check(CropSuggestion.suggest(partial, frameCount: 540, frameRate: 60) == nil, "no stretch with the whole body means no suggestion")
+
+    // Rotation: 0 is the portrait recording as before; each turn moves Vision's
+    // orientation and the depth alignment together.
+    check(RecordingRotation.mapping(0) == .rotate90CW && RecordingRotation.orientation(0) == .right, "no rotation = as recorded")
+    check(RecordingRotation.mapping(2) == .rotate90CCW && RecordingRotation.orientation(2) == .left, "half turn")
+    check(RecordingRotation.mapping(-1) == RecordingRotation.mapping(3), "turn counts wrap")
+    var rm = SessionManifest(id: "t", startedAt: Date(), duration: 1, frameCount: 1, frameRate: 60,
+                             depthWidth: 256, depthHeight: 192, rgbWidth: 1920, rgbHeight: 1440,
+                             fx: 1, fy: 1, cx: 1, cy: 1, processedAt: nil)
+    check(rm.rotation == 0, "no rotation saved = 0"); rm.rotationQuarterTurns = 5
+    check(rm.rotation == 1, "saved rotation is normalized")
     check(CropSuggestion.suggest([], frameCount: 540, frameRate: 60) == nil, "no live checks means no suggestion")
 
     // live_quality.csv round trip.

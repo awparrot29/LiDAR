@@ -32,7 +32,8 @@ final class SessionStore: ObservableObject {
     /// Pass `test` to label the recording (the record screen does); the
     /// choice is saved before processing starts, so a retry keeps it.
     @discardableResult
-    func process(_ session: Session, test: MDSTest? = nil, crop: Range<Int>? = nil) async throws
+    func process(_ session: Session, test: MDSTest? = nil, crop: Range<Int>? = nil,
+                 rotation: Int? = nil) async throws
         -> (manifest: SessionManifest, outcome: GeometryResolver.Outcome?) {
         guard processingID == nil else { throw SessionProcessor.ProcessError.alreadyProcessing }
         guard var manifest = Self.manifest(at: session.url) else { throw SessionProcessor.ProcessError.noManifest }
@@ -46,7 +47,8 @@ final class SessionStore: ObservableObject {
             manifest.trimStart = whole ? nil : crop.lowerBound
             manifest.trimEnd = whole ? nil : crop.upperBound
         }
-        if test != nil || crop != nil { try Self.write(manifest, to: session.url) }
+        if let rotation { manifest.rotationQuarterTurns = (((rotation % 4) + 4) % 4) == 0 ? nil : ((rotation % 4) + 4) % 4 }
+        if test != nil || crop != nil || rotation != nil { try Self.write(manifest, to: session.url) }
 
         processingID = session.id
         processingMessage = "Starting…"

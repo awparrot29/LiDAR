@@ -59,12 +59,12 @@ struct SessionDetailView: View {
             if !current.isProcessed { processPanel }
         }
         .sheet(isPresented: $showCrop) {
-            CropView(session: current, test: current.test,
-                     onProcess: { range in
+            EditRecordingView(session: current, test: current.test,
+                     onProcess: { range, rotation in
                          showCrop = false
                          Task {
                              do {
-                                 try await store.process(current, crop: range)
+                                 try await store.process(current, crop: range, rotation: rotation)
                                  loadSeries()
                              } catch {
                                  processFailed = error.localizedDescription
@@ -168,7 +168,7 @@ struct SessionDetailView: View {
                 Button {
                     showCrop = true
                 } label: {
-                    Label("Process recording (\(current.test.label))", systemImage: "gearshape.2")
+                    Label("Edit & process (\(current.test.label))", systemImage: "slider.horizontal.below.rectangle")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
@@ -365,7 +365,11 @@ struct VideoTab: View {
                 }
                 .task {
                     if let manifest = SessionStore.manifest(at: session.url) {
-                        baseDegrees = Self.degrees(for: manifest.depthMapping)
+                        // Processed: the alignment actually measured. Not yet:
+                        // the rotation chosen on the edit screen.
+                        baseDegrees = Self.degrees(for: manifest.processedAt == nil
+                                                   ? RecordingRotation.mapping(manifest.rotation)
+                                                   : manifest.depthMapping)
                     }
                     rebuild()
                 }

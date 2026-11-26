@@ -155,7 +155,8 @@ final class SessionProcessor {
             trials.append((observation.imagePoints, visionZ, frame.depth, frame.confidence))
         }
 
-        return GeometryResolver.resolve(trials: trials, base: base)
+        return GeometryResolver.resolve(trials: trials, base: base,
+                                        preferred: RecordingRotation.mapping(manifest.rotation))
     }
 
     /// Runs the whole pipeline for one session. Long-running; call from a
@@ -164,7 +165,11 @@ final class SessionProcessor {
                  manifest: SessionManifest,
                  onProgress: @escaping (Progress) -> Void) async throws -> GaitSeries {
 
+        // The edit screen's rotation decides how frames are stood up: what
+        // Vision is told, and the depth alignment the resolver starts from.
         var geometry = FrameGeometry(manifest: manifest)
+            .with(mapping: RecordingRotation.mapping(manifest.rotation))
+        let orientation = RecordingRotation.orientation(manifest.rotation)
 
         // The empty-scene reference recorded just before this walk. Nil when
         // the user skipped that stage, in which case the size and distance
@@ -186,6 +191,7 @@ final class SessionProcessor {
         let observations = try await detectPose(session: session,
                                                 frameCount: manifest.frameCount,
                                                 range: range,
+                                                orientation: orientation,
                                                 onProgress: onProgress)
 
         // 2. Work out how the depth buffer actually lines up with Vision's
@@ -361,6 +367,7 @@ final class SessionProcessor {
     // MARK: - Pose pass
 
     private func detectPose(session: Session, frameCount: Int, range: Range<Int>,
+                            orientation: CGImagePropertyOrientation,
                             onProgress: @escaping (Progress) -> Void) async throws -> [PoseExtractor.Observation?] {
         let asset = AVURLAsset(url: session.rgbURL)
         guard let track = try await asset.loadTracks(withMediaType: .video).first else {
@@ -389,7 +396,7 @@ final class SessionProcessor {
                 results.append(nil)   // outside the crop: not worth a pose pass
                 continue
             }
-            let observation = try? extractor.detect(pixelBuffer: buffer, orientation: .right)
+            let observation = try? extractor.detect(pixelBuffer: buffer, orientation: orientation)
             results.append(observation ?? nil)
             if results.count % 10 == 0 {
                 onProgress(.pose(frame: results.count, of: frameCount))
