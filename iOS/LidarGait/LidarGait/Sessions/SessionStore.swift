@@ -150,3 +150,97 @@ final class SessionStore: ObservableObject {
         return root.appendingPathComponent(f.string(from: now), isDirectory: true)
     }
 }
+
+#if DEBUG
+/// Developer trigger, so recordings can be processed on the phone without
+/// anyone tapping through the app (Jonathan, 2026-11-26: "instead of asking,
+/// can you do things on the phone itself"). Developer builds only.
+///
+/// Copy a `dev_commands.json` next to the sessions folder (Documents/), e.g.
+///     [{"session": "2026-11-26_11-57-09", "rotation": "auto", "crop": "keep"}]
+/// then relaunch the app (`xcrun devicectl device process launch
+/// --terminate-existing ...`). On launch the app processes each listed
+/// recording exactly as Edit recording's Process button would, deletes the
+/// commands file so it runs once, and writes `dev_results.json` beside it.
+///
+/// rotation: "auto" (RotationDetector), "0"..."3" quarter turns, or omitted
+/// to keep the recording's own. crop: "auto" (CropSuggestion), "whole",
+/// "keep" or omitted (the recording's own), or "start-end" in frames.
+extension SessionStore {
+    struct DevCommand: Decodable {
+        var session: String
+        var rotation: String?
+        var crop: String?
+    }
+
+    nonisolated static var devCommandsURL: URL {
+        root.deletingLastPathComponent().appendingPathComponent("dev_commands.json")
+    }
+
+    func runDevCommands() async {
+        let url = Self.devCommandsURL
+        guard let data = try? Data(contentsOf: url) else { return }
+        try? FileManager.default.removeItem(at: url)   // run once, whatever happens
+        guard let commands = try? JSONDecoder().decode([DevCommand].self, from: data) else {
+            writeDevResults([["ok": false, "error": "dev_commands.json didn't parse"]])
+            return
+        }
+        reload()
+        var results: [[String: Any]] = []
+        for command in commands {
+            guard let session = sessions.first(where: { $0.id == command.session }),
+                  let manifest = Self.manifest(at: session.url) else {
+                results.append(["session": command.session, "ok": false, "error": "no such session"])
+                continue
+            }
+            var rotation: Int?
+            var detected: Any = NSNull()
+            switch command.rotation {
+            case "auto"?:
+                let r = await RotationDetector.detect(videoURL: session.rgbURL)
+                rotation = r?.turns ?? manifest.rotation
+                if let r { detected = r.turns }
+            case let value?:
+                rotation = Int(value)
+            case nil:
+                rotation = nil
+            }
+            var crop: Range<Int>?
+            switch command.crop {
+            case "auto"?:
+                crop = CropSuggestion.suggest(LiveQualitySample.read(from: session.url),
+                                              frameCount: manifest.frameCount, frameRate: manifest.frameRate)
+            case "whole"?:
+                crop = 0..<manifest.frameCount
+            case let value? where value.contains("-"):
+                let parts = value.split(separator: "-").compactMap { Int($0) }
+                if parts.count == 2, parts[0] < parts[1] { crop = parts[0]..<parts[1] }
+            default:
+                crop = nil   // "keep" or omitted: the recording's own crop
+            }
+            do {
+                let done = try await process(session, crop: crop, rotation: rotation)
+                let m = done.manifest
+                results.append(["session": command.session, "ok": true,
+                                "detectedRotation": detected, "rotation": m.rotation,
+                                "cropStart": m.processedRange.lowerBound, "cropEnd": m.processedRange.upperBound,
+                                "resolvedFrames": m.resolvedFrames, "gapSamples": m.gapSamples,
+                                "depthMapping": m.depthMapping.rawValue,
+                                "captureWarning": m.captureWarning ?? NSNull()])
+            } catch {
+                results.append(["session": command.session, "ok": false, "error": error.localizedDescription])
+            }
+        }
+        writeDevResults(results)
+    }
+
+    private func writeDevResults(_ results: [[String: Any]]) {
+        let out = Self.root.deletingLastPathComponent().appendingPathComponent("dev_results.json")
+        if let data = try? JSONSerialization.data(withJSONObject: ["ranAt": ISO8601DateFormatter().string(from: Date()),
+                                                                    "results": results],
+                                                  options: [.prettyPrinted, .sortedKeys]) {
+            try? data.write(to: out, options: .atomic)
+        }
+    }
+}
+#endif

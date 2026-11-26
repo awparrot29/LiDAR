@@ -23,5 +23,9 @@ struct ContentView: View {
         // from the stack, so a store attached to the list never reached them
         // and reading it crashed (2026-11-25, opening an unprocessed session).
         .environmentObject(store)
+        #if DEBUG
+        // Developer trigger: process recordings listed in dev_commands.json.
+        .task { await store.runDevCommands() }
+        #endif
     }
 }
