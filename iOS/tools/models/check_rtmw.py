@@ -23,7 +23,7 @@ for f in frames:
     # Person box: from the reference itself on the whole image, then refined
     # once (as rtmlib's tracker does between detections: pose_to_bbox, 1.25).
     k, s = ref(f, bboxes=[[0, 0, f.shape[1], f.shape[0]]])
-    k = k[0][:23]; good = s[0][:23] > 0.3
+    k = k[0]; good = s[0] > 0.3
     if good.sum() < 6: continue
     x0, y0 = k[good].min(0); x1, y1 = k[good].max(0)
     w, h = x1 - x0, y1 - y0
@@ -33,10 +33,9 @@ for f in frames:
     crop, sc2 = top_down_affine((192, 256), sc, c, f)
     out = ml.predict({"pixels": crop.transpose(2, 0, 1)[None].astype(np.float32)})["keypoints"][0]
     km = out[:, :2] / np.array([192, 256]) * sc2 + c - sc2 / 2
-    d = np.linalg.norm(km[:23] - kr[0][:23], axis=1)
-    errs.append(d); serrs.append(np.abs(out[:23, 2] - sr[0][:23]))
+    d = np.linalg.norm(km - kr[0], axis=1)
+    errs.append(d); serrs.append(np.abs(out[:, 2] - sr[0]))
 errs = np.array(errs); serrs = np.array(serrs)
 print("frames compared", len(errs))
 print("position difference, px: median %.2f  p95 %.2f  max %.2f" % (np.median(errs), np.percentile(errs, 95), errs.max()))
-print("feet only (17-22), px: median %.2f  max %.2f" % (np.median(errs[:, 17:]), errs[:, 17:].max()))
 print("score difference: median %.3f  max %.3f" % (np.median(serrs), serrs.max()))

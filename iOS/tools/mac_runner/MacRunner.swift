@@ -49,15 +49,14 @@ struct MacRunner {
             }
             return
         }
-        if manifest.test.isFoot {
-            let feet = FootProcessor()
+        if let keypoints = KeypointTest(test: manifest.test) {
             let started = Date()
             do {
-                try await feet.process(session: session, manifest: manifest) { progress in
-                    if case .pose(let frame, let total) = progress, frame % 100 == 0 { print("  foot pose \(frame)/\(total)") }
+                try await keypoints.process(session, manifest) { progress in
+                    if case .pose(let frame, let total) = progress, frame % 100 == 0 { print("  keypoint pose \(frame)/\(total)") }
                 }
                 var updated = manifest
-                feet.record(into: &updated)
+                keypoints.record(&updated)
                 try SessionStore.write(updated, to: url)
                 print(String(format: "done in %.0f s", Date().timeIntervalSince(started)))
                 print("test: \(manifest.test.label)")

@@ -153,7 +153,7 @@
 				FAC61A08EEB98C60511DAEF7 /* Sources */,
 				93E3E56F51AAE3083641C384 /* Frameworks */,
 				B6642D0A75B26777389DF4D9 /* Resources */,
-				D1A2B3C4E5F60718293A4B07 /* Copy foot model */,
+				D1A2B3C4E5F60718293A4B07 /* Copy keypoint models */,
 			);
 			buildRules = (
 			);
@@ -208,7 +208,7 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
-		D1A2B3C4E5F60718293A4B07 /* Copy foot model */ = {
+		D1A2B3C4E5F60718293A4B07 /* Copy keypoint models */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
@@ -216,12 +216,12 @@
 			);
 			inputPaths = (
 			);
-			name = "Copy foot model";
+			name = "Copy keypoint models";
 			outputPaths = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "# The RTMW foot-point model is too big for git (109 MB). Build it once with\n# iOS/tools/models/build_foot_model.sh; without it the app still builds and\n# the foot tests (3.7, 3.8) say the model isn't installed.\nSRC=\"${SRCROOT}/Models/RTMWWholeBody.mlmodelc\"\nDST=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}\"\nif [ -d \"$SRC\" ]; then\n  rm -rf \"$DST/RTMWWholeBody.mlmodelc\"\n  cp -R \"$SRC\" \"$DST/\"\nelse\n  echo \"warning: foot-point model missing: run iOS/tools/models/build_foot_model.sh (3.7 and 3.8 unavailable)\"\nfi\n";
+			shellScript = "# The keypoint models (RTMW for the foot tests, SpinePose for posture) are not in\n# git (size; SpinePose is non-commercial). Build them once with\n# iOS/tools/models/build_models.sh; without them the app still builds and\n# those tests say the model isn't installed.\nDST=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}\"\nfor NAME in RTMWWholeBody SpinePose; do\n  SRC=\"${SRCROOT}/Models/$NAME.mlmodelc\"\n  if [ -d \"$SRC\" ]; then\n    rm -rf \"$DST/$NAME.mlmodelc\"\n    cp -R \"$SRC\" \"$DST/\"\n  else\n    echo \"warning: $NAME model missing: run iOS/tools/models/build_models.sh\"\n  fi\ndone\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 

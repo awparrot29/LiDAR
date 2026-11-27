@@ -5,10 +5,20 @@ import CoreML
 import CoreImage
 import simd
 
+/// A landmark one of the converted keypoint models (RTMW, SpinePose) finds:
+/// the web app's name for it, and its index in the model's outputs.
+protocol ModelJoint: Hashable {
+    var csvName: String { get }
+    var modelIndex: Int { get }
+}
+extension ModelJoint {
+    func fileStem(_ test: MDSTest) -> String { Joint.stem(csvName, test) }
+}
+
 /// The foot tests' landmarks, named as the web app's foot profiles
 /// (motion-analysis/profiles.py FOOT_LANDMARKS / TOE_TAP_LANDMARKS), with
 /// their COCO-WholeBody index in the RTMW model's 133 outputs.
-enum FootJoint: String, CaseIterable, Hashable {
+enum FootJoint: String, CaseIterable, ModelJoint {
     case leftShoulder, rightShoulder, leftElbow, rightElbow, leftWrist, rightWrist
     case leftHip, rightHip, leftKnee, rightKnee, leftAnkle, rightAnkle
     case leftBigToe, leftSmallToe, leftHeel, rightBigToe, rightSmallToe, rightHeel
@@ -60,43 +70,137 @@ enum FootJoint: String, CaseIterable, Hashable {
         }
     }
 
-    func fileStem(_ test: MDSTest) -> String { Joint.stem(csvName, test) }
+    var modelIndex: Int { cocoIndex }
+}
+
+/// The posture test's landmarks (profiles.py SPINE_LANDMARKS), with their
+/// index in SpinePose's 37 outputs: hip (19) is the hip midpoint, spine 01
+/// (lumbar) to spine 05 (upper thoracic) run up the back.
+enum SpineJoint: String, CaseIterable, ModelJoint {
+    case leftShoulder, rightShoulder, leftHip, rightHip, leftKnee, rightKnee
+    case hip, spine01, spine02, spine03, spine04, spine05, neck, head
+
+    var modelIndex: Int {
+        switch self {
+        case .leftShoulder: return 5
+        case .rightShoulder: return 6
+        case .leftHip: return 11
+        case .rightHip: return 12
+        case .leftKnee: return 13
+        case .rightKnee: return 14
+        case .hip: return 19
+        case .spine01: return 26
+        case .spine02: return 27
+        case .spine03: return 28
+        case .spine04: return 29
+        case .spine05: return 30
+        case .neck: return 18
+        case .head: return 17
+        }
+    }
+
+    var csvName: String {
+        switch self {
+        case .leftShoulder: return "left shoulder"
+        case .rightShoulder: return "right shoulder"
+        case .leftHip: return "left hip"
+        case .rightHip: return "right hip"
+        case .leftKnee: return "left knee"
+        case .rightKnee: return "right knee"
+        case .hip: return "hip"
+        case .spine01: return "spine 01"
+        case .spine02: return "spine 02"
+        case .spine03: return "spine 03"
+        case .spine04: return "spine 04"
+        case .spine05: return "spine 05"
+        case .neck: return "neck"
+        case .head: return "head"
+        }
+    }
 }
 
 /// An angle at `vertex` between the bones to `a` and `c`, named as the web
 /// app names it ("left ankle dorsiflexion" -> "left ankle dorsiflexion angle").
-struct FootAngle {
-    let name: String, vertex: FootJoint, a: FootJoint, c: FootJoint
+struct KeypointAngle<J: ModelJoint> {
+    let name: String, vertex: J, a: J, c: J
     var csvName: String { "\(name) angle" }
     func fileStem(_ test: MDSTest) -> String { Joint.stem(csvName, test) }
 }
 
-/// What differs between 3.7 (toe tapping: knees down only, 0.8 m depth
-/// extent) and 3.8 (leg agility: the whole body for context, 1.5 m), as the
-/// web app's TOE_TAP and FOOT profiles.
-struct FootProfile {
-    let joints: [FootJoint]
-    let bones: [(FootJoint, FootJoint)]
-    let angles: [FootAngle]
-    let maxDepthExtent: Float
+typealias FootAngle = KeypointAngle<FootJoint>
+typealias FootProfile = KeypointProfile<FootJoint>
+typealias SpineProfile = KeypointProfile<SpineJoint>
 
-    static let feet: [(FootJoint, FootJoint)] = [
+/// Which converted model a profile runs.
+enum KeypointModel {
+    case rtmw, spinePose
+
+    /// The compiled model's name in the app bundle (iOS/LidarGait/Models/).
+    var resourceName: String { self == .rtmw ? "RTMWWholeBody" : "SpinePose" }
+    /// For the Mac runner and tests: an environment variable with its path.
+    var environmentKey: String { self == .rtmw ? "LIDARGAIT_RTMW_MODEL" : "LIDARGAIT_SPINEPOSE_MODEL" }
+    var displayName: String { self == .rtmw ? "foot-point" : "spine-point" }
+}
+
+/// What differs between the keypoint-model tests, as the web app's
+/// profiles: which landmarks, bones and angles, the depth-extent limit, and
+/// which model finds them.
+struct KeypointProfile<J: ModelJoint> {
+    let joints: [J]
+    let bones: [(J, J)]
+    let angles: [KeypointAngle<J>]
+    let maxDepthExtent: Float
+    let model: KeypointModel
+    /// Prefix of the diagnosis files (foot_landmarks2d.csv, foot_boxes.csv).
+    let diagnosisPrefix: String
+}
+
+/// 3.13 posture (profiles.py SPINE): the spine chain with the hips, knees
+/// and shoulders for context; the angle at each level, 180 = upright.
+extension KeypointProfile where J == SpineJoint {
+    static var spine: SpineProfile {
+        SpineProfile(
+            joints: SpineJoint.allCases,
+            bones: [(.leftShoulder, .rightShoulder), (.leftHip, .rightHip),
+                    (.leftShoulder, .leftHip), (.rightShoulder, .rightHip),
+                    (.leftHip, .leftKnee), (.rightHip, .rightKnee),
+                    (.hip, .leftHip), (.hip, .rightHip),
+                    (.spine05, .leftShoulder), (.spine05, .rightShoulder),
+                    (.hip, .spine01), (.spine01, .spine02), (.spine02, .spine03),
+                    (.spine03, .spine04), (.spine04, .spine05), (.spine05, .neck), (.neck, .head)],
+            angles: [
+                KeypointAngle(name: "cervical", vertex: .neck, a: .head, c: .spine05),
+                KeypointAngle(name: "upper thoracic", vertex: .spine05, a: .neck, c: .spine04),
+                KeypointAngle(name: "mid thoracic", vertex: .spine04, a: .spine05, c: .spine03),
+                KeypointAngle(name: "lower thoracic", vertex: .spine03, a: .spine04, c: .spine02),
+                KeypointAngle(name: "thoracolumbar", vertex: .spine02, a: .spine03, c: .spine01),
+                KeypointAngle(name: "lumbar", vertex: .spine01, a: .spine02, c: .hip),
+            ],
+            maxDepthExtent: 1.5, model: .spinePose, diagnosisPrefix: "spine")
+    }
+}
+
+/// 3.7 (toe tapping: knees down only, 0.8 m depth extent) and 3.8 (leg
+/// agility: the whole body for context, 1.5 m), as the web app's TOE_TAP and
+/// FOOT profiles.
+extension KeypointProfile where J == FootJoint {
+    static var feet: [(FootJoint, FootJoint)] { [
         (.leftHeel, .leftAnkle), (.leftAnkle, .leftBigToe), (.leftAnkle, .leftSmallToe), (.leftBigToe, .leftSmallToe),
         (.rightHeel, .rightAnkle), (.rightAnkle, .rightBigToe), (.rightAnkle, .rightSmallToe), (.rightBigToe, .rightSmallToe),
-    ]
-    static let dorsiflexion = [
+    ] }
+    static var dorsiflexion: [FootAngle] { [
         FootAngle(name: "left ankle dorsiflexion", vertex: .leftAnkle, a: .leftKnee, c: .leftBigToe),
         FootAngle(name: "right ankle dorsiflexion", vertex: .rightAnkle, a: .rightKnee, c: .rightBigToe),
-    ]
+    ] }
 
-    static let toeTap = FootProfile(
+    static var toeTap: FootProfile { FootProfile(
         joints: [.leftKnee, .rightKnee, .leftAnkle, .rightAnkle,
                  .leftBigToe, .leftSmallToe, .leftHeel, .rightBigToe, .rightSmallToe, .rightHeel],
         bones: [(.leftKnee, .leftAnkle), (.rightKnee, .rightAnkle)] + feet,
         angles: dorsiflexion,
-        maxDepthExtent: 0.8)
+        maxDepthExtent: 0.8, model: .rtmw, diagnosisPrefix: "foot") }
 
-    static let foot = FootProfile(
+    static var foot: FootProfile { FootProfile(
         joints: FootJoint.allCases,
         bones: [(.leftShoulder, .rightShoulder), (.leftHip, .rightHip),
                 (.leftShoulder, .leftHip), (.rightShoulder, .rightHip),
@@ -112,7 +216,7 @@ struct FootProfile {
             FootAngle(name: "left knee", vertex: .leftKnee, a: .leftHip, c: .leftAnkle),
             FootAngle(name: "right knee", vertex: .rightKnee, a: .rightHip, c: .rightAnkle),
         ] + dorsiflexion,
-        maxDepthExtent: 1.5)
+        maxDepthExtent: 1.5, model: .rtmw, diagnosisPrefix: "foot") }
 
     static func forTest(_ test: MDSTest) -> FootProfile? {
         guard case .foot(let toeTap) = test.kind else { return nil }
@@ -120,27 +224,29 @@ struct FootProfile {
     }
 }
 
-/// The RTMW whole-body model the web app runs for its foot profiles (rtmlib
-/// Wholebody 'balanced': rtmw-dw-x-l, 256x192), converted to Core ML by
-/// iOS/tools/models/build_foot_model.sh. Too big for git, so a build without
-/// it still works and the foot tests say the model isn't installed.
+/// A converted RTMPose-style keypoint model: RTMW whole-body for the foot
+/// tests (rtmlib Wholebody 'balanced': rtmw-dw-x-l, 256x192) or SpinePose
+/// large for posture, as the web app runs them. Converted to Core ML by
+/// iOS/tools/models/build_models.sh; not in git (size, and SpinePose's
+/// non-commercial licence), so a build without them still works and those
+/// tests say the model isn't installed.
 @available(iOS 17.0, *)
 final class WholeBodyPose {
     static let inputWidth = 192, inputHeight = 256
 
-    /// In the app bundle, or (Mac runner, tests) where LIDARGAIT_RTMW_MODEL points.
-    static var modelURL: URL? {
-        if let path = ProcessInfo.processInfo.environment["LIDARGAIT_RTMW_MODEL"],
+    /// In the app bundle, or (Mac runner, tests) where its environment variable points.
+    static func modelURL(_ kind: KeypointModel) -> URL? {
+        if let path = ProcessInfo.processInfo.environment[kind.environmentKey],
            FileManager.default.fileExists(atPath: path) { return URL(fileURLWithPath: path) }
-        return Bundle.main.url(forResource: "RTMWWholeBody", withExtension: "mlmodelc")
+        return Bundle.main.url(forResource: kind.resourceName, withExtension: "mlmodelc")
     }
-    static var isInstalled: Bool { modelURL != nil }
+    static func isInstalled(_ kind: KeypointModel) -> Bool { modelURL(kind) != nil }
 
     private let model: MLModel
     private let input: MLMultiArray
 
-    init() throws {
-        guard let url = Self.modelURL else { throw SessionProcessor.ProcessError.footModelMissing }
+    init(model kind: KeypointModel) throws {
+        guard let url = Self.modelURL(kind) else { throw SessionProcessor.ProcessError.modelMissing(kind.displayName) }
         let config = MLModelConfiguration()
         config.computeUnits = .all
         model = try MLModel(contentsOf: url, configuration: config)
@@ -232,14 +338,14 @@ struct RGBAImage {
     }
 }
 
-/// The foot tests' pipeline (3.7 toe tapping, 3.8 leg agility), after the
-/// web app's TOE_TAP and FOOT profiles:
+/// The keypoint-model tests' pipeline (3.7 toe tapping, 3.8 leg agility,
+/// 3.13 posture), after the web app's TOE_TAP, FOOT and SPINE profiles:
 ///
 /// - the person found by Apple's body detector every 10th frame, and in
 ///   between the box around the previous frame's keypoints, as rtmlib's
 ///   PoseTracker with det_frequency=10 (the web app finds the person with
 ///   YOLOX instead);
-/// - keypoints from RTMW on the full-resolution frame (the web app shrinks
+/// - keypoints from RTMW or SpinePose on the full-resolution frame (the web app shrinks
 ///   the frame to the depth map's 256x192 first, so its feet are a few
 ///   pixels across);
 /// - a keypoint counts with a score above 0.3 (the web app keeps them all;
@@ -247,12 +353,15 @@ struct RGBAImage {
 /// - depth = the minimum valid reading in a 5x5 patch (extract.py);
 /// - background rejection against the empty-room scan when there is one
 ///   (the web app learns the background from the recording itself);
-/// - the profile's depth-extent limit (0.8 m for 3.7, 1.5 m for 3.8);
+/// - the profile's depth-extent limit (0.8 m for 3.7, 1.5 m otherwise);
 /// - no smoothing; a missing joint is written as nan.
 @available(iOS 17.0, *)
-final class FootProcessor {
-    static let minimumScore: Float = 0.3
-    static let detectEvery = 10
+final class KeypointProcessor<J: ModelJoint> {
+    let profile: KeypointProfile<J>
+    init(profile: KeypointProfile<J>) { self.profile = profile }
+
+    static var minimumScore: Float { 0.3 }
+    static var detectEvery: Int { 10 }
 
     private(set) var resolvedFrameCount = 0
     private(set) var gapSampleCount = 0
@@ -262,12 +371,12 @@ final class FootProcessor {
     private(set) var confidenceUsable: Double?
     private(set) var mapping: DepthMapping = .rotate90CW
 
-    enum Progress { case pose(frame: Int, of: Int), measuring }
+    typealias Progress = KeypointProgress
 
     func process(session: Session, manifest: SessionManifest,
                  onProgress: @escaping (Progress) -> Void) async throws {
         let test = manifest.test
-        guard let profile = FootProfile.forTest(test) else { return }
+        let profile = self.profile
         let range = manifest.processedRange
         mapping = RecordingRotation.mapping(manifest.rotation)
         let geometry = FrameGeometry(manifest: manifest).with(mapping: mapping)
@@ -286,7 +395,7 @@ final class FootProcessor {
         // 2. Depth, background, extent.
         onProgress(.measuring)
         let depths = try DepthReader(session: session, manifest: manifest)
-        var positions: [FootJoint: [SIMD3<Float>]] = [:]
+        var positions: [J: [SIMD3<Float>]] = [:]
         profile.joints.forEach { positions[$0] = [] }
         var usablePixels = 0, measuredPixels = 0
 
@@ -300,9 +409,9 @@ final class FootProcessor {
                 measuredPixels += frame.depth.count
             }
 
-            var measured: [FootJoint: SIMD3<Float>] = [:]
+            var measured: [J: SIMD3<Float>] = [:]
             if let points = found[safe: i] ?? nil, let frame {
-                var zs: [FootJoint: Float] = [:]
+                var zs: [J: Float] = [:]
                 for (joint, point) in points {
                     guard let z = HandProcessor.minimumDepth(at: point, frame: frame, geometry: geometry) else { continue }
                     if let background {
@@ -370,14 +479,14 @@ final class FootProcessor {
     /// Per frame, the profile's confident keypoints, normalised 0-1 with
     /// the origin top-left of the upright picture (as the hand path), plus
     /// their scores for the diagnosis file.
-    private(set) var scores: [Int: [FootJoint: Float]] = [:]
+    private(set) var scores: [Int: [J: Float]] = [:]
     /// The person box each frame's keypoints were found in (picture pixels).
     private(set) var boxes: [Int: CGRect] = [:]
 
     private func detect(session: Session, frameCount: Int, range: Range<Int>,
-                        orientation: CGImagePropertyOrientation, profile: FootProfile,
-                        onProgress: @escaping (Progress) -> Void) async throws -> [[FootJoint: CGPoint]?] {
-        let model = try WholeBodyPose()
+                        orientation: CGImagePropertyOrientation, profile: KeypointProfile<J>,
+                        onProgress: @escaping (Progress) -> Void) async throws -> [[J: CGPoint]?] {
+        let model = try WholeBodyPose(model: profile.model)
         let asset = AVURLAsset(url: session.rgbURL)
         guard let track = try await asset.loadTracks(withMediaType: .video).first else {
             throw SessionProcessor.ProcessError.noVideoTrack
@@ -390,7 +499,7 @@ final class FootProcessor {
         reader.startReading()
 
         let bodyRequest = VNDetectHumanBodyPoseRequest()
-        var results: [[FootJoint: CGPoint]?] = []
+        var results: [[J: CGPoint]?] = []
         results.reserveCapacity(frameCount)
         var box: CGRect?
         var sinceDetection = 0
@@ -412,9 +521,9 @@ final class FootProcessor {
                 boxes[i] = current
                 let keypoints = try model.keypoints(in: image, box: current)
                 box = WholeBodyPose.box(around: keypoints)
-                var points: [FootJoint: CGPoint] = [:], frameScores: [FootJoint: Float] = [:]
+                var points: [J: CGPoint] = [:], frameScores: [J: Float] = [:]
                 for joint in profile.joints {
-                    let k = keypoints[joint.cocoIndex]
+                    let k = keypoints[joint.modelIndex]
                     frameScores[joint] = k.score
                     guard k.score > Self.minimumScore,
                           k.x >= 0, k.y >= 0, k.x < Float(image.width), k.y < Float(image.height) else { continue }
@@ -448,7 +557,7 @@ final class FootProcessor {
 
     // MARK: - Output
 
-    private func writeCSVs(session: Session, profile: FootProfile, positions: [FootJoint: [SIMD3<Float>]],
+    private func writeCSVs(session: Session, profile: KeypointProfile<J>, positions: [J: [SIMD3<Float>]],
                            frameRate: Double, test: MDSTest) throws {
         let dir = session.dataDir
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -474,7 +583,7 @@ final class FootProcessor {
     }
 
     /// The 2D keypoints and their scores, for diagnosis.
-    private func writeLandmarks2D(session: Session, profile: FootProfile, points: [[FootJoint: CGPoint]?]) throws {
+    private func writeLandmarks2D(session: Session, profile: KeypointProfile<J>, points: [[J: CGPoint]?]) throws {
         var rows = ["frame,joint,nx,ny,score"]
         for (i, found) in points.enumerated() {
             guard let found else { continue }
@@ -484,27 +593,64 @@ final class FootProcessor {
                 }
             }
         }
-        try rows.joined(separator: "\n").write(to: session.url.appendingPathComponent("foot_landmarks2d.csv"),
+        try rows.joined(separator: "\n").write(to: session.url.appendingPathComponent("\(profile.diagnosisPrefix)_landmarks2d.csv"),
                                                 atomically: true, encoding: .utf8)
         let boxRows = ["frame,x,y,width,height"] + boxes.keys.sorted().map { i in
             let b = boxes[i]!
             return String(format: "%d,%.2f,%.2f,%.2f,%.2f", i, b.minX, b.minY, b.width, b.height)
         }
-        try boxRows.joined(separator: "\n").write(to: session.url.appendingPathComponent("foot_boxes.csv"),
+        try boxRows.joined(separator: "\n").write(to: session.url.appendingPathComponent("\(profile.diagnosisPrefix)_boxes.csv"),
                                                    atomically: true, encoding: .utf8)
     }
 }
 
-/// A processed foot recording read back from its CSVs, for the figure.
-struct FootSeries {
-    var profile: FootProfile
-    var positions: [FootJoint: [SIMD3<Float>]]
+enum KeypointProgress { case pose(frame: Int, of: Int), measuring }
+
+/// The keypoint-model pipeline for a test, whichever profile and model it
+/// uses (the processor is generic over its joints).
+@available(iOS 17.0, *)
+struct KeypointTest {
+    let model: KeypointModel
+    let process: (Session, SessionManifest, @escaping (KeypointProgress) -> Void) async throws -> Void
+    let record: (inout SessionManifest) -> Void
+    /// The figure, read back from a processed recording's CSVs.
+    let figure: (Session) -> FigureSeries?
+
+    init?(test: MDSTest) {
+        switch test.kind {
+        case .foot(let toeTap): self.init(profile: toeTap ? FootProfile.toeTap : FootProfile.foot)
+        case .spine:            self.init(profile: SpineProfile.spine)
+        default:                return nil
+        }
+    }
+
+    private init<J: ModelJoint>(profile: KeypointProfile<J>) {
+        let processor = KeypointProcessor(profile: profile)
+        model = profile.model
+        process = { try await processor.process(session: $0, manifest: $1, onProgress: $2) }
+        record = { processor.record(into: &$0) }
+        figure = { session in
+            KeypointSeries.load(session: session, frameRate: session.frameRate, profile: profile)
+                .map(FigureSeries.init(keypoints:))
+        }
+    }
+
+    /// False when the test's model isn't in this build.
+    static func isAvailable(_ test: MDSTest) -> Bool {
+        guard let t = KeypointTest(test: test) else { return test.isOnPhone }
+        return WholeBodyPose.isInstalled(t.model)
+    }
+}
+
+/// A processed keypoint-model recording read back from its CSVs, for the figure.
+struct KeypointSeries<J: ModelJoint> {
+    var profile: KeypointProfile<J>
+    var positions: [J: [SIMD3<Float>]]
     var frameCount: Int
     var frameRate: Double
 
-    static func load(session: Session, frameRate: Double) -> FootSeries? {
-        guard let profile = FootProfile.forTest(session.test) else { return nil }
-        var positions: [FootJoint: [SIMD3<Float>]] = [:]
+    static func load(session: Session, frameRate: Double, profile: KeypointProfile<J>) -> KeypointSeries? {
+        var positions: [J: [SIMD3<Float>]] = [:]
         var count = 0
         for joint in profile.joints {
             let url = session.dataDir.appendingPathComponent("\(joint.fileStem(session.test)).csv")
@@ -516,7 +662,55 @@ struct FootSeries {
             positions[joint] = rows
             count = Swift.max(count, rows.count)
         }
-        return count > 0 ? FootSeries(profile: profile, positions: positions, frameCount: count, frameRate: frameRate) : nil
+        return count > 0 ? KeypointSeries(profile: profile, positions: positions, frameCount: count, frameRate: frameRate) : nil
+    }
+}
+
+/// Points and bones to play back: the hand tests' 21 joints, or the foot
+/// tests' knees, ankles, toes and heels.
+struct FigureSeries {
+    /// One array per point, a position per frame (camera metres, +y down).
+    var positions: [[SIMD3<Float>]]
+    var bones: [(Int, Int)]
+    /// Points drawn a little larger (fingertips, toes).
+    var tips: Set<Int>
+    /// Hands: follow this point (the wrist), so the fingers' own movement
+    /// shows. Nil: a fixed centre (the median of all points), so movement
+    /// relative to the room shows.
+    var follow: Int?
+    var cameraDistance: Float
+    var pointRadius: Float
+    var caption: String
+    var frameCount: Int
+    var frameRate: Double
+
+    init(hand: HandSeries) {
+        let joints = HandJoint.allCases
+        positions = joints.map { hand.positions[$0] ?? [] }
+        bones = HandJoint.bones.map { (joints.firstIndex(of: $0.0)!, joints.firstIndex(of: $0.1)!) }
+        tips = Set(joints.indices.filter { joints[$0].csvName.hasSuffix("tip") })
+        follow = joints.firstIndex(of: .wrist)
+        cameraDistance = 0.4; pointRadius = 0.005
+        caption = "hand, centred on the wrist"
+        frameCount = hand.frameCount; frameRate = hand.frameRate
+    }
+
+    init<J: ModelJoint>(keypoints foot: KeypointSeries<J>) {
+        let joints = foot.profile.joints
+        positions = joints.map { foot.positions[$0] ?? [] }
+        bones = foot.profile.bones.compactMap { b in
+            guard let i = joints.firstIndex(of: b.0), let j = joints.firstIndex(of: b.1) else { return nil }
+            return (i, j)
+        }
+        tips = Set(joints.indices.filter { joints[$0].csvName.hasSuffix("toe") })
+        follow = nil
+        let lowerLegOnly = foot.profile.maxDepthExtent < 1   // toe tapping: knees down
+        cameraDistance = lowerLegOnly ? 1.1 : 2.6
+        pointRadius = lowerLegOnly ? 0.012 : 0.02
+        caption = lowerLegOnly ? "lower legs and feet, as seen from the camera"
+            : foot.profile.model == .spinePose ? "spine and body, as seen from the camera"
+            : "body and feet, as seen from the camera"
+        frameCount = foot.frameCount; frameRate = foot.frameRate
     }
 }
 

@@ -237,6 +237,9 @@ struct EditRecordingView: View {
         if chosenTest.isHand {
             return "Auto-crop looks for a whole body, so for a hand test drag the white handles to keep the part where the hand is doing the test."
         }
+        if chosenTest.isSpine {
+            return "Posture: stand naturally with eyes open (as the web app asks). Drag the white handles to keep the part where you're standing still."
+        }
         if chosenTest.isFoot {
             return "Drag the white handles to keep the part where the foot is doing the test; Auto keeps the longest part with the whole body in view."
         }
@@ -360,7 +363,7 @@ struct EditRecordingView: View {
 @available(iOS 17.0, *)
 struct TestPicker: View {
     static func available(_ test: MDSTest) -> Bool {
-        test.isOnPhone && (!test.isFoot || WholeBodyPose.isInstalled)
+        KeypointTest.isAvailable(test)
     }
 
     @Binding var selection: MDSTest
@@ -381,8 +384,8 @@ struct TestPicker: View {
                                         Text(test.label)
                                         if case .notOnPhone(let reason) = test.kind {
                                             Text(reason).font(.caption).foregroundStyle(.secondary)
-                                        } else if test.isFoot && !WholeBodyPose.isInstalled {
-                                            Text("the foot-point model isn't in this build").font(.caption).foregroundStyle(.secondary)
+                                        } else if let t = KeypointTest(test: test), !WholeBodyPose.isInstalled(t.model) {
+                                            Text("the \(t.model.displayName) model isn't in this build").font(.caption).foregroundStyle(.secondary)
                                         }
                                     }
                                     Spacer()

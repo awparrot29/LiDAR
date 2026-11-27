@@ -9,23 +9,25 @@ actually exists and what needs your decision.
 
 ## What the app does now
 
-- **Measures 19 of the web app's 20 tests**, chosen on Edit recording after
+- **Measures all 20 of the web app's tests**, chosen on Edit recording after
   crop and rotate: the whole-body ones (3.9-3.12, 3.17), the four foot tests
-  (3.7a/b, 3.8a/b, see below) and all ten hand tests (3.4-3.6, 3.15, 3.16) with a hand pipeline
+  (3.7a/b, 3.8a/b) and posture (3.13), see below, and all ten hand tests (3.4-3.6, 3.15, 3.16) with a hand pipeline
   after your hand profile (Apple's 21 hand points, 5x5 minimum depth, no
   background rejection, 25 cm depth-extent limit, your 15 angles and file
-  names). 3.13 Posture is listed but not available: it needs SpinePose.
-- **Foot tests (3.7, 3.8)** run your RTMW model (rtmlib Wholebody 'balanced',
-  rtmw-dw-x-l 256x192) converted to Core ML, with your TOE_TAP and FOOT
+  names).
+- **Foot tests (3.7, 3.8) and posture (3.13)** run your RTMW and SpinePose
+  models (SpinePose large, latest = simspine), each converted to Core ML. RTMW is (rtmlib Wholebody 'balanced',
+  rtmw-dw-x-l 256x192). They use your TOE_TAP, FOOT and SPINE
   profiles' joints, bones, angles, depth extents and file names. Differences
   from your pipeline: the person box comes from Apple's body detector every
   10th frame instead of YOLOX; the model sees the **full-resolution** frame
   (yours shrinks it to 256x192 first, so the feet are a few pixels); points
   under 0.3 score are dropped and nothing is smoothed; background rejection
-  uses the empty-room scan. On the same boxes the app's points match rtmlib's
-  (median 0.01 px). The model (109 MB) is too big for git: run
-  `iOS/tools/models/build_foot_model.sh` once before building, or the foot
-  tests show as unavailable.
+  uses the empty-room scan. On the same boxes the app's points match the
+  originals (median 0.01 px for both). The models (109 + 55 MB; SpinePose is
+  CC-BY-NC, non-commercial only) aren't in git: run
+  `iOS/tools/models/build_models.sh` once before building, or those tests
+  show as unavailable.
 - **Records** with an optional empty-room scan first, and a self-timer for
   recording yourself (5/10/15 s spoken countdown, the rear torch flashes for the
   last 3 s, optional auto-stop).
@@ -51,12 +53,11 @@ actually exists and what needs your decision.
    deliberately never smooths: impossible samples are dropped, missing ones are
    written as `nan`, never filled in, because 4-6 Hz tremor and freezing onset are
    the signal. So app and web app won't match frame for frame.
-3. **The hand and foot tests were built (2026-11-26/27) following your
-   profiles**; check they match what you intended (hand picked by side, a =
-   right; the 25 cm / 0.8 m / 1.5 m limits; full-resolution RTMW). Neither has
-   been compared with your pipeline on a real hand or toe-tapping recording.
-   SpinePose for 3.13 could be converted the same way, but its licence is
-   CC-BY-NC (non-commercial only): your call.
+3. **The hand, foot and posture tests were built (2026-11-26/27) following
+   your profiles**; check they match what you intended (hand picked by side,
+   a = right; the 25 cm / 0.8 m / 1.5 m limits; full-resolution models). None
+   has been compared with your pipeline on a real recording of that test yet.
+   SpinePose's CC-BY-NC licence rules out selling the app with it.
 4. **`imu.csv` changed** (2026-11-26). It used to hold the camera's facing
    direction, which is why `sessiongeom.py` read every iPhone recording as
    landscape. New recordings hold gravity in Stray Scanner's layout and units
@@ -77,7 +78,7 @@ measure, known distances), and nothing on impaired movement or real tremor.
 
 - Build/install: see `iOS/tools/README.md` and the commands in git history.
   Free developer account: the install expires every 7 days and needs a rebuild.
-- Tests, before any deploy: `iOS/tools/tests/run_tests.sh` (91 checks, seconds)
+- Tests, before any deploy: `iOS/tools/tests/run_tests.sh` (95 checks, seconds)
   and `--regression` (the whole pipeline on the sample walk, ~1.5 min).
 - Run the app's own pipeline on any Stray Scanner recording on a Mac:
   `iOS/tools/stray_to_session.py` + `iOS/tools/mac_runner/run.sh`.

@@ -64,8 +64,8 @@ func testDetrend() {
 
 func testNaming() {
     // The web app's app.py TEST_TO_KIND, copied: every id, and which pipeline
-    // measures it ("hand" -> hand, toe_tap/foot -> foot (RTMW), torso/rest_tremor
-    // -> body, spine -> not on the phone).
+    // measures it ("hand" -> hand, toe_tap/foot -> foot (RTMW), spine -> spine
+    // (SpinePose), torso/rest_tremor -> body).
     let webKinds: [String: String] = [
         "3.4a": "hand", "3.4b": "hand", "3.5a": "hand", "3.5b": "hand", "3.6a": "hand", "3.6b": "hand",
         "3.7a": "toe_tap", "3.7b": "toe_tap", "3.8a": "foot", "3.8b": "foot",
@@ -81,8 +81,10 @@ func testNaming() {
             check(web == (toeTap ? "toe_tap" : "foot"), "\(test.rawValue): foot pipeline, \(web) profile")
         case .body:
             check(["torso", "rest_tremor"].contains(web), "\(test.rawValue): whole-body pipeline (web: \(web))")
+        case .spine:
+            check(web == "spine", "\(test.rawValue): spine pipeline (SpinePose)")
         case .notOnPhone:
-            check(web == "spine", "\(test.rawValue): not on the phone only for the spine model")
+            check(false, "\(test.rawValue): every test is on the phone now")
         }
     }
     check(MDSTest.groups.flatMap(\.tests).count == 20, "the picker lists every test once")
@@ -99,6 +101,13 @@ func testNaming() {
           "foot landmarks are COCO-WholeBody 5-22 in order")
     check(FootJoint.rightBigToe.fileStem(.toeTapRight) == "3.7a_right_big_toe", "foot file name like the web app's")
     check(FootProfile.dorsiflexion[0].fileStem(.legAgilityLeft) == "3.8b_left_ankle_dorsiflexion_angle", "foot angle file name")
+    // profiles.py SPINE_*.
+    check(SpineProfile.spine.joints.count == 14 && SpineProfile.spine.bones.count == 17 && SpineProfile.spine.angles.count == 6
+          && SpineProfile.spine.maxDepthExtent == 1.5, "spine profile: 14 landmarks, 17 bones, 6 angles, 1.5 m")
+    check(SpineJoint.allCases.map(\.modelIndex) == [5, 6, 11, 12, 13, 14, 19, 26, 27, 28, 29, 30, 18, 17],
+          "spine landmarks at SpinePose's indices")
+    check(SpineJoint.spine03.fileStem(.posture) == "3.13_spine_03", "spine file name like the web app's")
+    check(SpineProfile.spine.angles[1].fileStem(.posture) == "3.13_upper_thoracic_angle", "spine angle file name")
     if #available(macOS 14.0, iOS 17.0, *) {
         let b = WholeBodyPose.box(around: [.init(x: 0, y: 0, score: 1), .init(x: 100, y: 200, score: 1)])!
         check(abs(b.midX - 50) < 1e-6 && abs(b.midY - 100) < 1e-6 && abs(b.width - 125) < 1e-6 && abs(b.height - 250) < 1e-6,

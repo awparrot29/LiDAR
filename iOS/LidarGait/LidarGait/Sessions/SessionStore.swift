@@ -85,18 +85,19 @@ final class SessionStore: ObservableObject {
             return (manifest, nil)
         }
 
-        // Foot tests: RTMW's toe and heel points (the web app's foot profiles).
-        if manifest.test.isFoot {
-            let feet = FootProcessor()
-            try await feet.process(session: session, manifest: manifest) { [weak self] progress in
+        // Foot and posture tests: RTMW's toe and heel points, or SpinePose's
+        // spine points (the web app's foot, toe-tap and spine profiles).
+        if let keypoints = KeypointTest(test: manifest.test) {
+            let what = manifest.test.isSpine ? "spine" : "feet"
+            try await keypoints.process(session, manifest) { [weak self] progress in
                 Task { @MainActor in
                     switch progress {
-                    case .pose(let frame, let total): self?.processingMessage = "Finding the feet  \(frame) / \(total)"
+                    case .pose(let frame, let total): self?.processingMessage = "Finding the \(what)  \(frame) / \(total)"
                     case .measuring:                  self?.processingMessage = "Measuring joints…"
                     }
                 }
             }
-            feet.record(into: &manifest)
+            keypoints.record(&manifest)
             try Self.write(manifest, to: session.url)
             return (manifest, nil)
         }

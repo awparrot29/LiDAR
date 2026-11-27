@@ -39,7 +39,8 @@ struct SessionDetailView: View {
                     FigurePlaybackView(series: figureSeries)
                         .tabItem {
                             current.test.isHand ? Label("Hand figure", systemImage: "hand.raised")
-                                                : Label("Feet figure", systemImage: "shoeprints.fill")
+                                : current.test.isSpine ? Label("Spine figure", systemImage: "figure.stand")
+                                : Label("Feet figure", systemImage: "shoeprints.fill")
                         }
                     DiagnosticsView(session: current)
                         .tabItem { Label("Diagnosis", systemImage: "stethoscope") }
@@ -164,10 +165,10 @@ struct SessionDetailView: View {
     }
 
     private func loadSeries() {
-        if current.test.isHand || current.test.isFoot {
+        if current.test.isHand || current.test.usesKeypointModel {
             figureSeries = current.test.isHand
                 ? HandSeries.load(session: current, frameRate: current.frameRate).map(FigureSeries.init(hand:))
-                : FootSeries.load(session: current, frameRate: current.frameRate).map(FigureSeries.init(foot:))
+                : KeypointTest(test: current.test)?.figure(current)
             series = nil
             loadFailed = figureSeries == nil
             return

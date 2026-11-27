@@ -3,52 +3,6 @@ import SceneKit
 import Combine
 import simd
 
-/// Points and bones to play back: the hand tests' 21 joints, or the foot
-/// tests' knees, ankles, toes and heels.
-struct FigureSeries {
-    /// One array per point, a position per frame (camera metres, +y down).
-    var positions: [[SIMD3<Float>]]
-    var bones: [(Int, Int)]
-    /// Points drawn a little larger (fingertips, toes).
-    var tips: Set<Int>
-    /// Hands: follow this point (the wrist), so the fingers' own movement
-    /// shows. Nil: a fixed centre (the median of all points), so movement
-    /// relative to the room shows.
-    var follow: Int?
-    var cameraDistance: Float
-    var pointRadius: Float
-    var caption: String
-    var frameCount: Int
-    var frameRate: Double
-
-    init(hand: HandSeries) {
-        let joints = HandJoint.allCases
-        positions = joints.map { hand.positions[$0] ?? [] }
-        bones = HandJoint.bones.map { (joints.firstIndex(of: $0.0)!, joints.firstIndex(of: $0.1)!) }
-        tips = Set(joints.indices.filter { joints[$0].csvName.hasSuffix("tip") })
-        follow = joints.firstIndex(of: .wrist)
-        cameraDistance = 0.4; pointRadius = 0.005
-        caption = "hand, centred on the wrist"
-        frameCount = hand.frameCount; frameRate = hand.frameRate
-    }
-
-    init(foot: FootSeries) {
-        let joints = foot.profile.joints
-        positions = joints.map { foot.positions[$0] ?? [] }
-        bones = foot.profile.bones.compactMap { b in
-            guard let i = joints.firstIndex(of: b.0), let j = joints.firstIndex(of: b.1) else { return nil }
-            return (i, j)
-        }
-        tips = Set(joints.indices.filter { joints[$0].csvName.hasSuffix("toe") })
-        follow = nil
-        let lowerLegOnly = !joints.contains(.leftHip)
-        cameraDistance = lowerLegOnly ? 1.1 : 2.6
-        pointRadius = lowerLegOnly ? 0.012 : 0.02
-        caption = lowerLegOnly ? "lower legs and feet, as seen from the camera" : "body and feet, as seen from the camera"
-        frameCount = foot.frameCount; frameRate = foot.frameRate
-    }
-}
-
 /// The hand and foot tests' figure, played back over the recording; drag
 /// to orbit.
 @available(iOS 17.0, *)

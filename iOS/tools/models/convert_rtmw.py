@@ -13,6 +13,10 @@ to the pixel at the median, and by at most one or two of the model's own
 the size; 8-bit weights were off by up to 290 px and were rejected.
 
     python convert_rtmw.py end2end.onnx RTMWWholeBody.mlpackage
+
+It works unchanged for SpinePose (posture, 3.13): same RTMPose/SimCC head,
+same normalisation, 37 keypoints instead of 133. Pass a description as the
+third argument.
 """
 import sys, torch, onnx, coremltools as ct
 from onnx2torch import convert
@@ -46,7 +50,8 @@ ml = ct.convert(traced, inputs=[ct.TensorType(name="pixels", shape=(1, 3, 256, 1
                 outputs=[ct.TensorType(name="keypoints")],
                 minimum_deployment_target=ct.target.iOS17,
                 compute_precision=ct.precision.FLOAT16)
-ml.short_description = ("RTMW whole-body (rtmw-dw-x-l 256x192, the LiDAR web app's rtmlib 'balanced'). "
-                        "Input: 192x256 crop, raw 0-255 RGB. Output: 133 x (x, y, score) in crop pixels.")
+ml.short_description = sys.argv[3] if len(sys.argv) > 3 else (
+    "RTMW whole-body (rtmw-dw-x-l 256x192, the LiDAR web app's rtmlib 'balanced'). "
+    "Input: 192x256 crop, raw 0-255 RGB. Output: 133 x (x, y, score) in crop pixels.")
 ml.save(dst)
 print("saved", dst)
