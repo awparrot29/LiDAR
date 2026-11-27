@@ -85,6 +85,22 @@ final class SessionStore: ObservableObject {
             return (manifest, nil)
         }
 
+        // Foot tests: RTMW's toe and heel points (the web app's foot profiles).
+        if manifest.test.isFoot {
+            let feet = FootProcessor()
+            try await feet.process(session: session, manifest: manifest) { [weak self] progress in
+                Task { @MainActor in
+                    switch progress {
+                    case .pose(let frame, let total): self?.processingMessage = "Finding the feet  \(frame) / \(total)"
+                    case .measuring:                  self?.processingMessage = "Measuring joints…"
+                    }
+                }
+            }
+            feet.record(into: &manifest)
+            try Self.write(manifest, to: session.url)
+            return (manifest, nil)
+        }
+
         let processor = SessionProcessor()
         _ = try await processor.process(session: session, manifest: manifest) { [weak self] progress in
             Task { @MainActor in
@@ -186,11 +202,14 @@ final class SessionStore: ObservableObject {
 /// rotation: "auto" (RotationDetector), "0"..."3" quarter turns, or omitted
 /// to keep the recording's own. crop: "auto" (CropSuggestion), "whole",
 /// "keep" or omitted (the recording's own), or "start-end" in frames.
+/// test: an MDS-UPDRS id such as "3.8a", or omitted for the recording's own.
 extension SessionStore {
     struct DevCommand: Decodable {
         var session: String
         var rotation: String?
         var crop: String?
+        /// A test id ("3.8a"); omitted: the recording's own.
+        var test: String?
     }
 
     nonisolated static var devCommandsURL: URL {
@@ -239,7 +258,8 @@ extension SessionStore {
                 crop = nil   // "keep" or omitted: the recording's own crop
             }
             do {
-                let done = try await process(session, crop: crop, rotation: rotation)
+                let done = try await process(session, test: command.test.flatMap(MDSTest.init(rawValue:)),
+                                             crop: crop, rotation: rotation)
                 let m = done.manifest
                 results.append(["session": command.session, "ok": true,
                                 "detectedRotation": detected, "rotation": m.rotation,

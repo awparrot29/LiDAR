@@ -11,6 +11,7 @@
 		1D7B971144DCBD84A4AAE5A8 /* SkeletonPlaybackView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28B1753850435DE7E0AF755F /* SkeletonPlaybackView.swift */; };
 		2E110382B455ADA07C87E82B /* SessionListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56EFB7157ED348AF9B6950F8 /* SessionListView.swift */; };
 		D1A2B3C4E5F60718293A4B03 /* HandPlaybackView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A2B3C4E5F60718293A4B04 /* HandPlaybackView.swift */; };
+		D1A2B3C4E5F60718293A4B05 /* FootProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A2B3C4E5F60718293A4B06 /* FootProcessor.swift */; };
 		D1A2B3C4E5F60718293A4B01 /* HandProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A2B3C4E5F60718293A4B02 /* HandProcessor.swift */; };
 		C7A1D3E5F7092B4D6E8F0A12 /* EditRecordingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7A1D3E5F7092B4D6E8F0A13 /* EditRecordingView.swift */; };
 		45F718B74E4F3C863CA3097B /* AngleCalculator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 522574F43FD09ED0EF7355FE /* AngleCalculator.swift */; };
@@ -39,6 +40,7 @@
 		2E1F67DF0672DBBC7A41DB82 /* Detrender.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Detrender.swift; sourceTree = "<group>"; };
 		522574F43FD09ED0EF7355FE /* AngleCalculator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AngleCalculator.swift; sourceTree = "<group>"; };
 		56EFB7157ED348AF9B6950F8 /* SessionListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionListView.swift; sourceTree = "<group>"; };
+		D1A2B3C4E5F60718293A4B06 /* FootProcessor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FootProcessor.swift; sourceTree = "<group>"; };
 		D1A2B3C4E5F60718293A4B04 /* HandPlaybackView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HandPlaybackView.swift; sourceTree = "<group>"; };
 		D1A2B3C4E5F60718293A4B02 /* HandProcessor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HandProcessor.swift; sourceTree = "<group>"; };
 		C7A1D3E5F7092B4D6E8F0A13 /* EditRecordingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditRecordingView.swift; sourceTree = "<group>"; };
@@ -116,6 +118,7 @@
 			children = (
 				56EFB7157ED348AF9B6950F8 /* SessionListView.swift */,
 				D1A2B3C4E5F60718293A4B04 /* HandPlaybackView.swift */,
+				D1A2B3C4E5F60718293A4B06 /* FootProcessor.swift */,
 				D1A2B3C4E5F60718293A4B02 /* HandProcessor.swift */,
 				C7A1D3E5F7092B4D6E8F0A13 /* EditRecordingView.swift */,
 				D2C1A1A2233BDEAD4AC6C0AF /* SessionDetailView.swift */,
@@ -150,6 +153,7 @@
 				FAC61A08EEB98C60511DAEF7 /* Sources */,
 				93E3E56F51AAE3083641C384 /* Frameworks */,
 				B6642D0A75B26777389DF4D9 /* Resources */,
+				D1A2B3C4E5F60718293A4B07 /* Copy foot model */,
 			);
 			buildRules = (
 			);
@@ -203,6 +207,24 @@
 		};
 /* End PBXResourcesBuildPhase section */
 
+/* Begin PBXShellScriptBuildPhase section */
+		D1A2B3C4E5F60718293A4B07 /* Copy foot model */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "Copy foot model";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "# The RTMW foot-point model is too big for git (109 MB). Build it once with\n# iOS/tools/models/build_foot_model.sh; without it the app still builds and\n# the foot tests (3.7, 3.8) say the model isn't installed.\nSRC=\"${SRCROOT}/Models/RTMWWholeBody.mlmodelc\"\nDST=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}\"\nif [ -d \"$SRC\" ]; then\n  rm -rf \"$DST/RTMWWholeBody.mlmodelc\"\n  cp -R \"$SRC\" \"$DST/\"\nelse\n  echo \"warning: foot-point model missing: run iOS/tools/models/build_foot_model.sh (3.7 and 3.8 unavailable)\"\nfi\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
 /* Begin PBXSourcesBuildPhase section */
 		FAC61A08EEB98C60511DAEF7 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
@@ -216,6 +238,7 @@
 				172ED21CC2AD57B5E52FCB1C /* FrameWriter.swift in Sources */,
 				2E110382B455ADA07C87E82B /* SessionListView.swift in Sources */,
 				D1A2B3C4E5F60718293A4B03 /* HandPlaybackView.swift in Sources */,
+				D1A2B3C4E5F60718293A4B05 /* FootProcessor.swift in Sources */,
 				D1A2B3C4E5F60718293A4B01 /* HandProcessor.swift in Sources */,
 				C7A1D3E5F7092B4D6E8F0A12 /* EditRecordingView.swift in Sources */,
 				85C832078E757136C1E2DB74 /* SessionDetailView.swift in Sources */,
@@ -261,6 +284,7 @@
 				);
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.awparrot29.LidarGait;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
@@ -292,6 +316,7 @@
 				);
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.awparrot29.LidarGait;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;

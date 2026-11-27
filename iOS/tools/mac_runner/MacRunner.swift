@@ -49,6 +49,25 @@ struct MacRunner {
             }
             return
         }
+        if manifest.test.isFoot {
+            let feet = FootProcessor()
+            let started = Date()
+            do {
+                try await feet.process(session: session, manifest: manifest) { progress in
+                    if case .pose(let frame, let total) = progress, frame % 100 == 0 { print("  foot pose \(frame)/\(total)") }
+                }
+                var updated = manifest
+                feet.record(into: &updated)
+                try SessionStore.write(updated, to: url)
+                print(String(format: "done in %.0f s", Date().timeIntervalSince(started)))
+                print("test: \(manifest.test.label)")
+                print("frames: \(updated.processedRange.count), resolved: \(updated.resolvedFrames), gaps: \(updated.gapSamples), dropped beyond extent: \(updated.prunedJoints), other: \(updated.rejectionSummary)")
+                print("capture check: " + (updated.confidenceUsable.map { String(format: "%.1f%% of depth usable", $0 * 100) } ?? "n/a"))
+            } catch {
+                print("processing failed: \(error)"); exit(1)
+            }
+            return
+        }
         let processor = SessionProcessor()
         let started = Date()
         do {

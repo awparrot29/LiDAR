@@ -123,7 +123,7 @@ struct EditRecordingView: View {
                         .padding(.vertical, 4)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(!chosenTest.isOnPhone)
+                .disabled(!TestPicker.available(chosenTest))
             }
             .padding()
             .navigationTitle("Edit recording")
@@ -146,7 +146,7 @@ struct EditRecordingView: View {
     private var testMenu: some View {
         Button { showTestPicker = true } label: {
             HStack {
-                Image(systemName: chosenTest.isHand ? "hand.raised" : "figure.walk")
+                Image(systemName: chosenTest.isHand ? "hand.raised" : chosenTest.isFoot ? "shoeprints.fill" : "figure.walk")
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Test").font(.caption2).foregroundStyle(.secondary)
                     Text(chosenTest.label).font(.callout.weight(.semibold)).lineLimit(1)
@@ -236,6 +236,9 @@ struct EditRecordingView: View {
     private var explanation: String {
         if chosenTest.isHand {
             return "Auto-crop looks for a whole body, so for a hand test drag the white handles to keep the part where the hand is doing the test."
+        }
+        if chosenTest.isFoot {
+            return "Drag the white handles to keep the part where the foot is doing the test; Auto keeps the longest part with the whole body in view."
         }
         if samples.isEmpty {
             return "No live checks were saved for this recording, so there's no suggestion. Drag the white handles to cut the start or end; Rotate if the phone wasn't upright."
@@ -356,6 +359,10 @@ struct EditRecordingView: View {
 /// can't do are shown greyed with the reason.
 @available(iOS 17.0, *)
 struct TestPicker: View {
+    static func available(_ test: MDSTest) -> Bool {
+        test.isOnPhone && (!test.isFoot || WholeBodyPose.isInstalled)
+    }
+
     @Binding var selection: MDSTest
     @Environment(\.dismiss) private var dismiss
 
@@ -374,6 +381,8 @@ struct TestPicker: View {
                                         Text(test.label)
                                         if case .notOnPhone(let reason) = test.kind {
                                             Text(reason).font(.caption).foregroundStyle(.secondary)
+                                        } else if test.isFoot && !WholeBodyPose.isInstalled {
+                                            Text("the foot-point model isn't in this build").font(.caption).foregroundStyle(.secondary)
                                         }
                                     }
                                     Spacer()
@@ -382,8 +391,8 @@ struct TestPicker: View {
                                     }
                                 }
                             }
-                            .foregroundStyle(test.isOnPhone ? .primary : .secondary)
-                            .disabled(!test.isOnPhone)
+                            .foregroundStyle(Self.available(test) ? .primary : .secondary)
+                            .disabled(!Self.available(test))
                         }
                     }
                 }

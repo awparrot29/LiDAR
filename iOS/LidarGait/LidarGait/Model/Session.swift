@@ -93,6 +93,10 @@ enum MDSTest: String, CaseIterable, Codable, Identifiable {
         case body
         /// `right` for the web app's "a" tests, left for "b".
         case hand(right: Bool)
+        /// Needs foot points (big toe, small toe, heel) from the RTMW
+        /// whole-body model, as the web app: `toeTap` is 3.7's lower-leg
+        /// profile, otherwise 3.8's full-body foot profile.
+        case foot(toeTap: Bool)
         /// Needs keypoints Apple's models don't have; the reason is shown.
         case notOnPhone(String)
     }
@@ -106,15 +110,18 @@ enum MDSTest: String, CaseIterable, Codable, Identifiable {
         case .fingerTapLeft, .handMovementsLeft, .pronationLeft, .posturalTremorLeft, .kineticTremorLeft:
             return .hand(right: false)
         case .toeTapRight, .toeTapLeft:
-            return .notOnPhone("needs toe and heel points, which Apple's body models don't have")
+            return .foot(toeTap: true)
+        case .legAgilityRight, .legAgilityLeft:
+            return .foot(toeTap: false)
         case .posture:
             return .notOnPhone("needs spine points (the web app uses SpinePose)")
-        case .legAgilityRight, .legAgilityLeft, .arising, .gait, .freezing, .postural, .restTremor:
+        case .arising, .gait, .freezing, .postural, .restTremor:
             return .body
         }
     }
 
     var isHand: Bool { if case .hand = kind { return true }; return false }
+    var isFoot: Bool { if case .foot = kind { return true }; return false }
     var isOnPhone: Bool { if case .notOnPhone = kind { return false }; return true }
 
     /// The web app's label (app.py TEST_LABELS).
@@ -147,11 +154,12 @@ enum MDSTest: String, CaseIterable, Codable, Identifiable {
 
     /// Grouped as the web app's dropdown groups them.
     static let groups: [(name: String, tests: [MDSTest])] = [
-        ("Whole body", [.arising, .gait, .freezing, .postural, .restTremor, .legAgilityRight, .legAgilityLeft]),
+        ("Whole body", [.arising, .gait, .freezing, .postural, .restTremor]),
+        ("Feet", [.toeTapRight, .toeTapLeft, .legAgilityRight, .legAgilityLeft]),
         ("Hands", [.fingerTapRight, .fingerTapLeft, .handMovementsRight, .handMovementsLeft,
                    .pronationRight, .pronationLeft, .posturalTremorRight, .posturalTremorLeft,
                    .kineticTremorRight, .kineticTremorLeft]),
-        ("Not on the phone yet", [.toeTapRight, .toeTapLeft, .posture]),
+        ("Not on the phone yet", [.posture]),
     ]
 }
 

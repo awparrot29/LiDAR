@@ -14,7 +14,8 @@ struct SessionDetailView: View {
 
     @State private var series: GaitSeries?
     /// Hand tests' joints, when the recording is a hand test.
-    @State private var handSeries: HandSeries?
+    /// Hand and foot tests: their own figure instead of the 12-joint one.
+    @State private var figureSeries: FigureSeries?
     @State private var loadFailed = false
     @State private var showShare = false
     @State private var showDeleteConfirmation = false
@@ -31,12 +32,15 @@ struct SessionDetailView: View {
 
     var body: some View {
         Group {
-            if let handSeries {
+            if let figureSeries {
                 TabView {
                     VideoTab(session: current)
                         .tabItem { Label("Video", systemImage: "play.rectangle") }
-                    HandPlaybackView(series: handSeries)
-                        .tabItem { Label("Hand figure", systemImage: "hand.raised") }
+                    FigurePlaybackView(series: figureSeries)
+                        .tabItem {
+                            current.test.isHand ? Label("Hand figure", systemImage: "hand.raised")
+                                                : Label("Feet figure", systemImage: "shoeprints.fill")
+                        }
                     DiagnosticsView(session: current)
                         .tabItem { Label("Diagnosis", systemImage: "stethoscope") }
                 }
@@ -160,10 +164,12 @@ struct SessionDetailView: View {
     }
 
     private func loadSeries() {
-        if current.test.isHand {
-            handSeries = HandSeries.load(session: current, frameRate: current.frameRate)
+        if current.test.isHand || current.test.isFoot {
+            figureSeries = current.test.isHand
+                ? HandSeries.load(session: current, frameRate: current.frameRate).map(FigureSeries.init(hand:))
+                : FootSeries.load(session: current, frameRate: current.frameRate).map(FigureSeries.init(foot:))
             series = nil
-            loadFailed = handSeries == nil
+            loadFailed = figureSeries == nil
             return
         }
         let loaded = GaitSeries.load(session: current, frameRate: current.frameRate)

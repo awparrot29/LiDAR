@@ -64,8 +64,8 @@ func testDetrend() {
 
 func testNaming() {
     // The web app's app.py TEST_TO_KIND, copied: every id, and which pipeline
-    // measures it ("hand" -> hand, torso/rest_tremor/foot -> body on the phone,
-    // toe_tap/spine -> not on the phone).
+    // measures it ("hand" -> hand, toe_tap/foot -> foot (RTMW), torso/rest_tremor
+    // -> body, spine -> not on the phone).
     let webKinds: [String: String] = [
         "3.4a": "hand", "3.4b": "hand", "3.5a": "hand", "3.5b": "hand", "3.6a": "hand", "3.6b": "hand",
         "3.7a": "toe_tap", "3.7b": "toe_tap", "3.8a": "foot", "3.8b": "foot",
@@ -77,10 +77,12 @@ func testNaming() {
         switch test.kind {
         case .hand(let right):
             check(web == "hand" && right == test.rawValue.hasSuffix("a"), "\(test.rawValue): hand, a = right hand")
+        case .foot(let toeTap):
+            check(web == (toeTap ? "toe_tap" : "foot"), "\(test.rawValue): foot pipeline, \(web) profile")
         case .body:
-            check(["torso", "rest_tremor", "foot"].contains(web), "\(test.rawValue): whole-body pipeline (web: \(web))")
+            check(["torso", "rest_tremor"].contains(web), "\(test.rawValue): whole-body pipeline (web: \(web))")
         case .notOnPhone:
-            check(["toe_tap", "spine"].contains(web), "\(test.rawValue): not on the phone only for toe/spine models")
+            check(web == "spine", "\(test.rawValue): not on the phone only for the spine model")
         }
     }
     check(MDSTest.groups.flatMap(\.tests).count == 20, "the picker lists every test once")
@@ -88,6 +90,20 @@ func testNaming() {
           "hand profile: 21 landmarks, 15 angles, 21 bones, as profiles.py")
     check(HandJoint.indexTip.fileStem(.fingerTapRight) == "3.4a_index_tip", "hand file name like the web app's")
     check(HandAngle.all[4].fileStem(.posturalTremorLeft) == "3.15b_index_PIP_angle", "hand angle file name")
+    // profiles.py TOE_TAP_* and FOOT_*.
+    check(FootProfile.toeTap.joints.count == 10 && FootProfile.toeTap.bones.count == 10 && FootProfile.toeTap.angles.count == 2
+          && FootProfile.toeTap.maxDepthExtent == 0.8, "toe-tap profile: 10 landmarks, 10 bones, 2 angles, 0.8 m")
+    check(FootProfile.foot.joints.count == 18 && FootProfile.foot.bones.count == 20 && FootProfile.foot.angles.count == 8
+          && FootProfile.foot.maxDepthExtent == 1.5, "foot profile: 18 landmarks, 20 bones, 8 angles, 1.5 m")
+    check(FootJoint.allCases.allSatisfy { $0.cocoIndex == 5 + FootJoint.allCases.firstIndex(of: $0)! },
+          "foot landmarks are COCO-WholeBody 5-22 in order")
+    check(FootJoint.rightBigToe.fileStem(.toeTapRight) == "3.7a_right_big_toe", "foot file name like the web app's")
+    check(FootProfile.dorsiflexion[0].fileStem(.legAgilityLeft) == "3.8b_left_ankle_dorsiflexion_angle", "foot angle file name")
+    if #available(macOS 14.0, iOS 17.0, *) {
+        let b = WholeBodyPose.box(around: [.init(x: 0, y: 0, score: 1), .init(x: 100, y: 200, score: 1)])!
+        check(abs(b.midX - 50) < 1e-6 && abs(b.midY - 100) < 1e-6 && abs(b.width - 125) < 1e-6 && abs(b.height - 250) < 1e-6,
+              "person box from keypoints grows 1.25x about its centre (rtmlib pose_to_bbox)")
+    }
     check(MDSTest.gait.label == "3.10 · Gait", "label matches the web app's dropdown")
     check(Joint.leftKnee.fileStem(.gait) == "3.10_left_knee", "joint file stem")
     check(Joint.rightAnkle.fileStem(.arising) == "3.9_right_ankle", "file stem follows the session's test")

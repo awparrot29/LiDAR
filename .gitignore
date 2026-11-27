@@ -229,3 +229,6 @@ cython_debug/
 marimo/_static/
 marimo/_lsp/
 __marimo__/
+
+# The foot tests' model (109 MB): rebuilt by iOS/tools/models/build_foot_model.sh
+iOS/LidarGait/Models/

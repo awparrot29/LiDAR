@@ -507,6 +507,7 @@ final class SessionProcessor {
         case noManifest
         case alreadyProcessing
         case notOnPhone(String)
+        case footModelMissing
 
         var errorDescription: String? {
             switch self {
@@ -515,6 +516,7 @@ final class SessionProcessor {
             case .noManifest:        return "The recording's session.json is missing or unreadable."
             case .alreadyProcessing: return "Another recording is being processed. Try again when it finishes."
             case .notOnPhone(let why): return "This test can't be measured on the phone yet: it \(why)."
+            case .footModelMissing:  return "The foot-point model isn't in this build of the app. Run iOS/tools/models/build_foot_model.sh on the Mac, then build again."
             }
         }
     }

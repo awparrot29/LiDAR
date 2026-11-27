@@ -3,16 +3,61 @@ import SceneKit
 import Combine
 import simd
 
-/// The hand tests' figure: 21 joints and the web app's hand bones
-/// (profiles.py HAND_BONES), played back over the recording. Centred on the
-/// wrist so the fingers' own movement is what shows; drag to orbit.
+/// Points and bones to play back: the hand tests' 21 joints, or the foot
+/// tests' knees, ankles, toes and heels.
+struct FigureSeries {
+    /// One array per point, a position per frame (camera metres, +y down).
+    var positions: [[SIMD3<Float>]]
+    var bones: [(Int, Int)]
+    /// Points drawn a little larger (fingertips, toes).
+    var tips: Set<Int>
+    /// Hands: follow this point (the wrist), so the fingers' own movement
+    /// shows. Nil: a fixed centre (the median of all points), so movement
+    /// relative to the room shows.
+    var follow: Int?
+    var cameraDistance: Float
+    var pointRadius: Float
+    var caption: String
+    var frameCount: Int
+    var frameRate: Double
+
+    init(hand: HandSeries) {
+        let joints = HandJoint.allCases
+        positions = joints.map { hand.positions[$0] ?? [] }
+        bones = HandJoint.bones.map { (joints.firstIndex(of: $0.0)!, joints.firstIndex(of: $0.1)!) }
+        tips = Set(joints.indices.filter { joints[$0].csvName.hasSuffix("tip") })
+        follow = joints.firstIndex(of: .wrist)
+        cameraDistance = 0.4; pointRadius = 0.005
+        caption = "hand, centred on the wrist"
+        frameCount = hand.frameCount; frameRate = hand.frameRate
+    }
+
+    init(foot: FootSeries) {
+        let joints = foot.profile.joints
+        positions = joints.map { foot.positions[$0] ?? [] }
+        bones = foot.profile.bones.compactMap { b in
+            guard let i = joints.firstIndex(of: b.0), let j = joints.firstIndex(of: b.1) else { return nil }
+            return (i, j)
+        }
+        tips = Set(joints.indices.filter { joints[$0].csvName.hasSuffix("toe") })
+        follow = nil
+        let lowerLegOnly = !joints.contains(.leftHip)
+        cameraDistance = lowerLegOnly ? 1.1 : 2.6
+        pointRadius = lowerLegOnly ? 0.012 : 0.02
+        caption = lowerLegOnly ? "lower legs and feet, as seen from the camera" : "body and feet, as seen from the camera"
+        frameCount = foot.frameCount; frameRate = foot.frameRate
+    }
+}
+
+/// The hand and foot tests' figure, played back over the recording; drag
+/// to orbit.
 @available(iOS 17.0, *)
-struct HandPlaybackView: View {
-    let series: HandSeries
+struct FigurePlaybackView: View {
+    let series: FigureSeries
 
     @State private var frame: Double = 0
     @State private var isPlaying = false
-    @State private var scene = HandScene()
+    @State private var scene = FigureScene()
     @State private var cancellable: Cancellable?
 
     var body: some View {
@@ -20,12 +65,12 @@ struct HandPlaybackView: View {
             SceneView(scene: scene.scene, pointOfView: scene.cameraNode,
                       options: [.allowsCameraControl, .autoenablesDefaultLighting])
                 .overlay(alignment: .topTrailing) {
-                    Text("hand, centred on the wrist")
+                    Text(series.caption)
                         .font(.caption2).foregroundStyle(.white.opacity(0.7)).padding(6)
                 }
                 .overlay {
-                    if !scene.hasHand(at: Int(frame), series: series) {
-                        Text("No hand in this frame")
+                    if !scene.hasPoints(at: Int(frame), series: series) {
+                        Text("Nothing measured yet at this frame")
                             .font(.callout).foregroundStyle(.white.opacity(0.7))
                     }
                 }
@@ -46,9 +91,9 @@ struct HandPlaybackView: View {
             .background(.thinMaterial)
         }
         .onAppear {
-            scene.build()
-            // Start where the hand first appears, not on an empty frame.
-            frame = Double(scene.firstFrameWithHand(series) ?? 0)
+            scene.build(series)
+            // Start where something was first measured, not on an empty frame.
+            frame = Double(scene.firstMeasuredFrame(series) ?? 0)
             scene.show(frame: Int(frame), series: series)
         }
         .onChange(of: frame) { _, new in scene.show(frame: Int(new), series: series) }
@@ -71,35 +116,46 @@ struct HandPlaybackView: View {
 }
 
 @available(iOS 17.0, *)
-final class HandScene {
+final class FigureScene {
     let scene = SCNScene()
     let cameraNode = SCNNode()
-    private var joints: [HandJoint: SCNNode] = [:]
+    private var points: [SCNNode] = []
     private var bones: [SCNNode] = []
+    private var centre = SIMD3<Float>(repeating: 0)
 
     init() {
         scene.background.contents = UIColor(white: 0.08, alpha: 1)
         let camera = SCNCamera()
         camera.zNear = 0.005
-        camera.zFar = 10
+        camera.zFar = 20
         cameraNode.camera = camera
-        // A hand is ~20 cm: sit 40 cm away, a little above, looking at the wrist.
-        cameraNode.simdPosition = SIMD3<Float>(0.08, 0.12, 0.38)
-        cameraNode.simdLook(at: SIMD3<Float>(0, 0.06, 0), up: SIMD3<Float>(0, 1, 0), localFront: SIMD3<Float>(0, 0, -1))
         scene.rootNode.addChildNode(cameraNode)
     }
 
-    func build() {
-        guard joints.isEmpty else { return }
-        for joint in HandJoint.allCases {
-            let node = SCNNode(geometry: SCNSphere(radius: joint.csvName.hasSuffix("tip") ? 0.0065 : 0.005))
+    func build(_ series: FigureSeries) {
+        guard points.isEmpty else { return }
+        let d = series.cameraDistance
+        // A little to the side and above, looking at the centre.
+        cameraNode.simdPosition = SIMD3<Float>(0.2 * d, 0.3 * d, 0.95 * d)
+        cameraNode.simdLook(at: SIMD3<Float>(0, series.follow == nil ? 0 : 0.15 * d, 0),
+                            up: SIMD3<Float>(0, 1, 0), localFront: SIMD3<Float>(0, 0, -1))
+        if series.follow == nil {
+            // Fixed centre: the median of every measured point.
+            var xs: [Float] = [], ys: [Float] = [], zs: [Float] = []
+            for arr in series.positions { for p in arr where Self.ok(p) { xs.append(p.x); ys.append(p.y); zs.append(p.z) } }
+            func median(_ v: [Float]) -> Float { v.isEmpty ? 0 : v.sorted()[v.count / 2] }
+            centre = SIMD3<Float>(median(xs), median(ys), median(zs))
+        }
+        for k in series.positions.indices {
+            let r = series.tips.contains(k) ? series.pointRadius * 1.3 : series.pointRadius
+            let node = SCNNode(geometry: SCNSphere(radius: CGFloat(r)))
             node.geometry?.firstMaterial?.diffuse.contents = UIColor.white
             node.isHidden = true
             scene.rootNode.addChildNode(node)
-            joints[joint] = node
+            points.append(node)
         }
-        for _ in HandJoint.bones {
-            let node = SCNNode(geometry: SCNCylinder(radius: 0.0025, height: 1))
+        for _ in series.bones {
+            let node = SCNNode(geometry: SCNCylinder(radius: CGFloat(series.pointRadius / 2), height: 1))
             node.geometry?.firstMaterial?.diffuse.contents = UIColor.systemOrange
             node.isHidden = true   // until placed: a unit cylinder at the origin is a 1 m bar
             scene.rootNode.addChildNode(node)
@@ -108,53 +164,61 @@ final class HandScene {
     }
 
     /// Camera convention in the CSVs (+y down, +z away) flipped into
-    /// SceneKit's (+y up, looking down -z), relative to the wrist.
-    func show(frame: Int, series: HandSeries) {
+    /// SceneKit's (+y up, looking down -z), relative to the centre.
+    func show(frame: Int, series: FigureSeries) {
         let i = Swift.min(Swift.max(frame, 0), series.frameCount - 1)
-        guard i >= 0, let (wrist, _) = value(.wrist, i, series) else {
-            joints.values.forEach { $0.isHidden = true }
-            bones.forEach { $0.isHidden = true }
-            return
+        var origin = centre
+        if let f = series.follow {
+            guard i >= 0, let (p, _) = value(f, i, series) else {
+                points.forEach { $0.isHidden = true }
+                bones.forEach { $0.isHidden = true }
+                return
+            }
+            origin = p
         }
-        var placed: [HandJoint: SIMD3<Float>] = [:], fresh: [HandJoint: Bool] = [:]
-        for joint in HandJoint.allCases {
-            guard let (p, isFresh) = value(joint, i, series) else { joints[joint]?.isHidden = true; continue }
-            let q = p - wrist
+        var placed: [Int: SIMD3<Float>] = [:], fresh: [Int: Bool] = [:]
+        for k in series.positions.indices {
+            guard i >= 0, let (p, isFresh) = value(k, i, series) else { points[k].isHidden = true; continue }
+            let q = p - origin
             let s = SIMD3<Float>(q.x, -q.y, -q.z)
-            placed[joint] = s; fresh[joint] = isFresh
-            joints[joint]?.isHidden = false
-            joints[joint]?.simdPosition = s
-            joints[joint]?.opacity = isFresh ? 1 : 0.3
+            placed[k] = s; fresh[k] = isFresh
+            points[k].isHidden = false
+            points[k].simdPosition = s
+            points[k].opacity = isFresh ? 1 : 0.3
         }
-        for (k, bone) in HandJoint.bones.enumerated() {
-            guard let a = placed[bone.0], let b = placed[bone.1] else { bones[k].isHidden = true; continue }
+        for (n, bone) in series.bones.enumerated() {
+            guard let a = placed[bone.0], let b = placed[bone.1] else { bones[n].isHidden = true; continue }
             let d = b - a, length = simd_length(d)
-            guard length > 0.0001 else { bones[k].isHidden = true; continue }
-            bones[k].isHidden = false
-            bones[k].opacity = (fresh[bone.0] == true && fresh[bone.1] == true) ? 1 : 0.3
-            (bones[k].geometry as? SCNCylinder)?.height = CGFloat(length)
-            bones[k].simdPosition = (a + b) / 2
-            bones[k].simdOrientation = simd_quatf(from: SIMD3<Float>(0, 1, 0), to: d / length)
+            guard length > 0.0001 else { bones[n].isHidden = true; continue }
+            bones[n].isHidden = false
+            bones[n].opacity = (fresh[bone.0] == true && fresh[bone.1] == true) ? 1 : 0.3
+            (bones[n].geometry as? SCNCylinder)?.height = CGFloat(length)
+            bones[n].simdPosition = (a + b) / 2
+            bones[n].simdOrientation = simd_quatf(from: SIMD3<Float>(0, 1, 0), to: d / length)
         }
     }
 
-    func hasHand(at frame: Int, series: HandSeries) -> Bool {
+    func hasPoints(at frame: Int, series: FigureSeries) -> Bool {
         let i = Swift.min(Swift.max(frame, 0), series.frameCount - 1)
-        return i >= 0 && value(.wrist, i, series) != nil
+        guard i >= 0 else { return false }
+        if let f = series.follow { return value(f, i, series) != nil }
+        return series.positions.indices.contains { value($0, i, series) != nil }
     }
 
-    func firstFrameWithHand(_ series: HandSeries) -> Int? {
-        series.positions[.wrist]?.firstIndex { $0.x.isFinite && $0.z > 0 }
+    func firstMeasuredFrame(_ series: FigureSeries) -> Int? {
+        if let f = series.follow { return series.positions[f].firstIndex(where: Self.ok) }
+        return series.positions.compactMap { $0.firstIndex(where: Self.ok) }.min()
     }
+
+    private static func ok(_ v: SIMD3<Float>) -> Bool { v.x.isFinite && v.y.isFinite && v.z.isFinite && v.z > 0 }
 
     /// The measurement for this frame, else the last one before it (held,
     /// drawn dim), as the body figure does.
-    private func value(_ joint: HandJoint, _ i: Int, _ series: HandSeries) -> (SIMD3<Float>, Bool)? {
-        guard let arr = series.positions[joint] else { return nil }
-        func ok(_ v: SIMD3<Float>) -> Bool { v.x.isFinite && v.y.isFinite && v.z.isFinite && v.z > 0 }
-        var k = Swift.min(i, arr.count - 1)
-        if k >= 0, ok(arr[k]) { return (arr[k], true) }
-        while k > 0 { k -= 1; if ok(arr[k]) { return (arr[k], false) } }
+    private func value(_ k: Int, _ i: Int, _ series: FigureSeries) -> (SIMD3<Float>, Bool)? {
+        let arr = series.positions[k]
+        var j = Swift.min(i, arr.count - 1)
+        if j >= 0, Self.ok(arr[j]) { return (arr[j], true) }
+        while j > 0 { j -= 1; if Self.ok(arr[j]) { return (arr[j], false) } }
         return nil
     }
 }
