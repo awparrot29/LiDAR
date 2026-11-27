@@ -37,9 +37,13 @@ actually exists and what needs your decision.
 - **Processes on the phone**: Apple's 2D body detector for the joints, LiDAR for
   the depth, then the 18 CSVs in **your current format** (csvout.py:
   `3.10_left_knee.csv`, header row, `time_s` first).
-- **Shows** the video, a 3D stick figure (follow the body, or fixed axes
-  measured from the camera, styled like skeleton3d.py), charts and a Diagnosis
-  page (frames tracked, usable depth, why frames were rejected).
+- **Shows**, for every test, the video, a 3D stick figure (follow the body, or
+  fixed axes measured from the camera, styled like skeleton3d.py and scaled to
+  the subject, so a hand gets centimetre ticks), charts as angles.py draws them
+  (a summary of each angle's range, every angle over time, Z distance of the
+  profile's *_TRACES points, plus any point along any axis; gait also gets
+  detrended depth) and a Diagnosis page (frames tracked, usable depth, why
+  frames were rejected).
 - Recordings are Stray Scanner bundles, so the web app can process them too.
 
 ## Decisions that are yours
@@ -78,7 +82,7 @@ measure, known distances), and nothing on impaired movement or real tremor.
 
 - Build/install: see `iOS/tools/README.md` and the commands in git history.
   Free developer account: the install expires every 7 days and needs a rebuild.
-- Tests, before any deploy: `iOS/tools/tests/run_tests.sh` (95 checks, seconds)
+- Tests, before any deploy: `iOS/tools/tests/run_tests.sh` (101 checks, seconds)
   and `--regression` (the whole pipeline on the sample walk, ~1.5 min).
 - Run the app's own pipeline on any Stray Scanner recording on a Mac:
   `iOS/tools/stray_to_session.py` + `iOS/tools/mac_runner/run.sh`.

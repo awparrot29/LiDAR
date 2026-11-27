@@ -153,6 +153,10 @@ struct KeypointProfile<J: ModelJoint> {
     let model: KeypointModel
     /// Prefix of the diagnosis files (foot_landmarks2d.csv, foot_boxes.csv).
     let diagnosisPrefix: String
+    /// The points the web app graphs against time (profiles.py *_TRACES).
+    var traces: [J] = []
+    /// Where the figure is centred when following the subject.
+    var centre: [J] = []
 }
 
 /// 3.13 posture (profiles.py SPINE): the spine chain with the hips, knees
@@ -176,7 +180,8 @@ extension KeypointProfile where J == SpineJoint {
                 KeypointAngle(name: "thoracolumbar", vertex: .spine02, a: .spine03, c: .spine01),
                 KeypointAngle(name: "lumbar", vertex: .spine01, a: .spine02, c: .hip),
             ],
-            maxDepthExtent: 1.5, model: .spinePose, diagnosisPrefix: "spine")
+            maxDepthExtent: 1.5, model: .spinePose, diagnosisPrefix: "spine",
+            traces: [.head, .neck, .spine03, .hip], centre: [.hip])
     }
 }
 
@@ -198,7 +203,8 @@ extension KeypointProfile where J == FootJoint {
                  .leftBigToe, .leftSmallToe, .leftHeel, .rightBigToe, .rightSmallToe, .rightHeel],
         bones: [(.leftKnee, .leftAnkle), (.rightKnee, .rightAnkle)] + feet,
         angles: dorsiflexion,
-        maxDepthExtent: 0.8, model: .rtmw, diagnosisPrefix: "foot") }
+        maxDepthExtent: 0.8, model: .rtmw, diagnosisPrefix: "foot",
+        traces: [.leftBigToe, .rightBigToe, .leftHeel, .rightHeel], centre: [.leftAnkle, .rightAnkle]) }
 
     static var foot: FootProfile { FootProfile(
         joints: FootJoint.allCases,
@@ -216,7 +222,8 @@ extension KeypointProfile where J == FootJoint {
             FootAngle(name: "left knee", vertex: .leftKnee, a: .leftHip, c: .leftAnkle),
             FootAngle(name: "right knee", vertex: .rightKnee, a: .rightHip, c: .rightAnkle),
         ] + dorsiflexion,
-        maxDepthExtent: 1.5, model: .rtmw, diagnosisPrefix: "foot") }
+        maxDepthExtent: 1.5, model: .rtmw, diagnosisPrefix: "foot",
+        traces: [.leftKnee, .rightKnee, .leftBigToe, .rightBigToe, .leftHeel, .rightHeel], centre: [.leftHip, .rightHip]) }
 
     static func forTest(_ test: MDSTest) -> FootProfile? {
         guard case .foot(let toeTap) = test.kind else { return nil }
@@ -666,51 +673,113 @@ struct KeypointSeries<J: ModelJoint> {
     }
 }
 
-/// Points and bones to play back: the hand tests' 21 joints, or the foot
-/// tests' knees, ankles, toes and heels.
+/// Any test's measured points, ready for the stick figure and the charts:
+/// the gait test's 12 joints, the hand tests' 21, or a keypoint profile's.
+/// Indices into `names` / `positions` tie bones, angles and traces together.
 struct FigureSeries {
+    /// The web app's name of each point ("left knee", "index tip").
+    var names: [String]
     /// One array per point, a position per frame (camera metres, +y down).
     var positions: [[SIMD3<Float>]]
     var bones: [(Int, Int)]
     /// Points drawn a little larger (fingertips, toes).
     var tips: Set<Int>
-    /// Hands: follow this point (the wrist), so the fingers' own movement
-    /// shows. Nil: a fixed centre (the median of all points), so movement
-    /// relative to the room shows.
-    var follow: Int?
-    var cameraDistance: Float
+    /// "Follow subject" centres the figure on the mean of these points, and
+    /// camera-axes mode draws their path (the hips for a body).
+    var centre: [Int]
+    var centreName: String
+    /// How far away the camera sits when following the subject.
+    var followDistance: Float
     var pointRadius: Float
-    var caption: String
+    /// Follow subject: a floor this far below the centre, or none.
+    var floorBelowCentre: Float?
+    /// Each angle the web app writes, over time (degrees, NaN where undefined).
+    var angles: [(name: String, values: [Float])]
+    /// The points whose distance from the camera the web app graphs
+    /// (profiles.py *_TRACES).
+    var traces: [Int]
     var frameCount: Int
     var frameRate: Double
 
-    init(hand: HandSeries) {
-        let joints = HandJoint.allCases
-        positions = joints.map { hand.positions[$0] ?? [] }
-        bones = HandJoint.bones.map { (joints.firstIndex(of: $0.0)!, joints.firstIndex(of: $0.1)!) }
-        tips = Set(joints.indices.filter { joints[$0].csvName.hasSuffix("tip") })
-        follow = joints.firstIndex(of: .wrist)
-        cameraDistance = 0.4; pointRadius = 0.005
-        caption = "hand, centred on the wrist"
-        frameCount = hand.frameCount; frameRate = hand.frameRate
+    func time(_ i: Int) -> Double { Double(i) / max(frameRate, 1) }
+
+    static func usable(_ p: SIMD3<Float>) -> Bool { p.x.isFinite && p.y.isFinite && p.z.isFinite && p.z > 0 }
+
+    /// The first frame with any measured point.
+    /// Prefers the first frame where the followed point(s) are measured.
+    var firstMeasuredFrame: Int? {
+        let centred = centre.compactMap { positions[$0].firstIndex(where: Self.usable) }
+        if !centred.isEmpty, centred.count == centre.count { return centred.max() }
+        return positions.compactMap { $0.firstIndex(where: Self.usable) }.min()
     }
 
-    init<J: ModelJoint>(keypoints foot: KeypointSeries<J>) {
-        let joints = foot.profile.joints
-        positions = joints.map { foot.positions[$0] ?? [] }
-        bones = foot.profile.bones.compactMap { b in
-            guard let i = joints.firstIndex(of: b.0), let j = joints.firstIndex(of: b.1) else { return nil }
-            return (i, j)
+    /// Frames with at least one measured point.
+    var trackedFrames: Int {
+        (0..<frameCount).filter { i in positions.contains { $0.indices.contains(i) && Self.usable($0[i]) } }.count
+    }
+
+    /// The angle at `v` between the bones to `a` and `c`, as the CSVs hold it.
+    static func angles(_ positions: [[SIMD3<Float>]], a: Int, v: Int, c: Int, count: Int) -> [Float] {
+        (0..<count).map { i in
+            guard positions[a].indices.contains(i), positions[v].indices.contains(i), positions[c].indices.contains(i)
+            else { return .nan }
+            let pa = positions[a][i], pv = positions[v][i], pc = positions[c][i]
+            guard usable(pa), usable(pv), usable(pc) else { return .nan }
+            return AngleCalculator.degrees(a: pa, vertex: pv, c: pc)
         }
-        tips = Set(joints.indices.filter { joints[$0].csvName.hasSuffix("toe") })
-        follow = nil
-        let lowerLegOnly = foot.profile.maxDepthExtent < 1   // toe tapping: knees down
-        cameraDistance = lowerLegOnly ? 1.1 : 2.6
-        pointRadius = lowerLegOnly ? 0.012 : 0.02
-        caption = lowerLegOnly ? "lower legs and feet, as seen from the camera"
-            : foot.profile.model == .spinePose ? "spine and body, as seen from the camera"
-            : "body and feet, as seen from the camera"
-        frameCount = foot.frameCount; frameRate = foot.frameRate
+    }
+
+    init(gait: GaitSeries) {
+        let joints = Joint.allCases
+        let index = { (j: Joint) in joints.firstIndex(of: j)! }
+        names = joints.map(\.csvName)
+        positions = joints.map { gait.positions[$0] ?? [] }
+        bones = Joint.bones.map { (index($0.0), index($0.1)) }
+        tips = []
+        centre = [index(.leftHip), index(.rightHip)]
+        centreName = "hips"
+        followDistance = 3.2; pointRadius = 0.035; floorBelowCentre = 1.0
+        angles = AngleJoint.all.map { ($0.vertex.csvName, gait.angles[$0.vertex] ?? []) }
+        traces = [.leftKnee, .rightKnee, .leftWrist, .rightWrist].map(index)   // TORSO_TRACES
+        frameCount = gait.frameCount; frameRate = gait.frameRate
+    }
+
+    init(hand: HandSeries) {
+        let joints = HandJoint.allCases
+        let index = { (j: HandJoint) in joints.firstIndex(of: j)! }
+        names = joints.map(\.csvName)
+        positions = joints.map { hand.positions[$0] ?? [] }
+        bones = HandJoint.bones.map { (index($0.0), index($0.1)) }
+        tips = Set(joints.indices.filter { joints[$0].csvName.hasSuffix("tip") })
+        centre = [index(.wrist)]
+        centreName = "wrist"
+        followDistance = 0.4; pointRadius = 0.005; floorBelowCentre = nil
+        frameCount = hand.frameCount; frameRate = hand.frameRate
+        let p = positions, n = frameCount
+        angles = HandAngle.all.map { ($0.vertex.csvName, Self.angles(p, a: index($0.a), v: index($0.vertex), c: index($0.c), count: n)) }
+        traces = [.wrist, .thumbTip, .indexTip, .middleTip, .ringTip, .pinkyTip].map(index)   // HAND_TRACES
+    }
+
+    init<J: ModelJoint>(keypoints series: KeypointSeries<J>) {
+        let profile = series.profile, joints = profile.joints
+        let index = { (j: J) in joints.firstIndex(of: j) }
+        names = joints.map(\.csvName)
+        positions = joints.map { series.positions[$0] ?? [] }
+        bones = profile.bones.compactMap { b in index(b.0).flatMap { i in index(b.1).map { (i, $0) } } }
+        tips = Set(joints.indices.filter { joints[$0].csvName.hasSuffix("toe") || joints[$0].csvName == "head" })
+        centre = profile.centre.compactMap(index)
+        let lowerLegOnly = profile.maxDepthExtent < 1   // toe tapping: knees down
+        centreName = lowerLegOnly ? "ankles" : profile.model == .spinePose ? "hip" : "hips"
+        followDistance = lowerLegOnly ? 1.1 : 3.2
+        pointRadius = lowerLegOnly ? 0.015 : 0.035
+        floorBelowCentre = lowerLegOnly ? nil : 1.0
+        frameCount = series.frameCount; frameRate = series.frameRate
+        let p = positions, n = frameCount
+        angles = profile.angles.compactMap { spec in
+            guard let a = index(spec.a), let v = index(spec.vertex), let c = index(spec.c) else { return nil }
+            return (spec.name, Self.angles(p, a: a, v: v, c: c, count: n))
+        }
+        traces = profile.traces.compactMap(index)
     }
 }
 

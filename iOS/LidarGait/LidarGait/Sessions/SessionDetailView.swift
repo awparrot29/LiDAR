@@ -12,9 +12,9 @@ struct SessionDetailView: View {
     @EnvironmentObject private var store: SessionStore
     @Environment(\.dismiss) private var dismiss
 
+    /// Gait-pipeline tests only: kept for the detrended-depth charts.
     @State private var series: GaitSeries?
-    /// Hand tests' joints, when the recording is a hand test.
-    /// Hand and foot tests: their own figure instead of the 12-joint one.
+    /// Every test's points, angles and traces, for the figure and charts.
     @State private var figureSeries: FigureSeries?
     @State private var loadFailed = false
     @State private var showShare = false
@@ -36,22 +36,14 @@ struct SessionDetailView: View {
                 TabView {
                     VideoTab(session: current)
                         .tabItem { Label("Video", systemImage: "play.rectangle") }
-                    FigurePlaybackView(series: figureSeries)
+                    SkeletonPlaybackView(session: current, series: figureSeries)
                         .tabItem {
                             current.test.isHand ? Label("Hand figure", systemImage: "hand.raised")
                                 : current.test.isSpine ? Label("Spine figure", systemImage: "figure.stand")
-                                : Label("Feet figure", systemImage: "shoeprints.fill")
+                                : current.test.isFoot ? Label("Feet figure", systemImage: "shoeprints.fill")
+                                : Label("Stick figure", systemImage: "figure.walk")
                         }
-                    DiagnosticsView(session: current)
-                        .tabItem { Label("Diagnosis", systemImage: "stethoscope") }
-                }
-            } else if let series {
-                TabView {
-                    VideoTab(session: session)
-                        .tabItem { Label("Video", systemImage: "play.rectangle") }
-                    SkeletonPlaybackView(session: session, series: series)
-                        .tabItem { Label("Stick figure", systemImage: "figure.walk") }
-                    chartsTab(series)
+                    MeasurementChartsView(session: current, figure: figureSeries, gait: series)
                         .tabItem { Label("Charts", systemImage: "chart.xyaxis.line") }
                     // Always there, not only when loading fails: a recording
                     // with zero tracked frames opens to an empty stick figure,
@@ -175,6 +167,7 @@ struct SessionDetailView: View {
         }
         let loaded = GaitSeries.load(session: current, frameRate: current.frameRate)
         series = loaded
+        figureSeries = loaded.map(FigureSeries.init(gait:))
         loadFailed = loaded == nil
     }
 
@@ -264,65 +257,127 @@ struct SessionDetailView: View {
         if let copyError { throw copyError }
         destination = target
     }
+}
 
-    private func chartsTab(_ series: GaitSeries) -> some View {
+/// Charts for any test, as the web app's graphs (angles.py): a summary of
+/// how much was tracked and each angle's range, every angle over time, the
+/// distance from the camera of the profile's key points (*_TRACES), and any
+/// point along any axis. Gait recordings also get the detrended depth.
+@available(iOS 17.0, *)
+struct MeasurementChartsView: View {
+    let session: Session
+    let figure: FigureSeries
+    let gait: GaitSeries?
+
+    @State private var point = 0
+    @State private var axis = 2
+
+    var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 if session.isEmpty {
                     DiagnosticsBanner(session: session)
                 }
-                Text("Joint angles")
-                    .font(.headline)
-                ForEach(AngleJoint.all) { spec in
-                    angleChart(spec, series: series)
+                summary
+
+                if !figure.angles.isEmpty {
+                    Text("Joint angles").font(.headline)
+                    ForEach(figure.angles.indices, id: \.self) { k in
+                        chart(figure.angles[k].values.map(Double.init), title: Self.title(figure.angles[k].name),
+                              unit: "Degrees", color: .purple)
+                    }
                 }
 
-                Text("Detrended depth")
-                    .font(.headline)
-                Text("Degree-2 trend removed, so the walk toward the camera drops out and the gait cycle is what's left.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                ForEach([Joint.leftKnee, .rightKnee, .leftAnkle, .rightAnkle], id: \.self) { joint in
-                    detrendChart(joint, series: series)
+                Text("Distance from the camera").font(.headline)
+                Text("How far each point is from the phone over time (the web app's Z distance graphs).")
+                    .font(.caption).foregroundStyle(.secondary)
+                ForEach(figure.traces, id: \.self) { k in
+                    chart(component(k, 2), title: Self.title(figure.names[k]), unit: "Metres", color: .blue)
+                }
+
+                Text("Any point").font(.headline)
+                Picker("Point", selection: $point) {
+                    ForEach(figure.names.indices, id: \.self) { Text(Self.title(figure.names[$0])).tag($0) }
+                }
+                Picker("Direction", selection: $axis) {
+                    Text("Sideways (x)").tag(0); Text("Up-down (y)").tag(1); Text("Depth (z)").tag(2)
+                }
+                .pickerStyle(.segmented)
+                Text(axis == 1 ? "Measured from the camera; y grows downwards, as in the CSVs."
+                               : "Measured from the camera, as in the CSVs.")
+                    .font(.caption).foregroundStyle(.secondary)
+                chart(component(point, axis), title: Self.title(figure.names[min(point, figure.names.count - 1)]),
+                      unit: "Metres", color: .teal)
+
+                if let gait {
+                    Text("Detrended depth").font(.headline)
+                    Text("Degree-2 trend removed, so the walk toward the camera drops out and the gait cycle is what's left.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    ForEach([Joint.leftKnee, .rightKnee, .leftAnkle, .rightAnkle], id: \.self) { joint in
+                        chart((gait.detrendedZ[joint] ?? []).map(Double.init), title: joint.csvName.capitalized,
+                              unit: "Metres", color: .blue)
+                    }
                 }
             }
             .padding()
         }
     }
 
-    private func angleChart(_ spec: AngleJoint, series: GaitSeries) -> some View {
-        let values = series.angles[spec.vertex] ?? []
-        return VStack(alignment: .leading, spacing: 4) {
-            Text(spec.displayName).font(.subheadline.weight(.medium))
+    /// As the web app's summary(): frames tracked, and each angle's range.
+    private var summary: some View {
+        let n = max(figure.frameCount, 1)
+        return VStack(alignment: .leading, spacing: 6) {
+            Text("Summary").font(.headline)
+            Text("\(figure.trackedFrames) of \(figure.frameCount) frames tracked (\(Int((100.0 * Double(figure.trackedFrames) / Double(n)).rounded()))%)")
+                .font(.callout)
+            if !figure.angles.isEmpty {
+                Grid(alignment: .trailing, horizontalSpacing: 12, verticalSpacing: 4) {
+                    GridRow {
+                        Text("Angle").gridColumnAlignment(.leading)
+                        Text("Min"); Text("Median"); Text("Max"); Text("Valid")
+                    }
+                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    ForEach(figure.angles.indices, id: \.self) { k in
+                        let v = figure.angles[k].values.filter(\.isFinite).sorted()
+                        GridRow {
+                            Text(Self.title(figure.angles[k].name)).gridColumnAlignment(.leading)
+                            Text(v.first.map { String(format: "%.1f°", $0) } ?? "—")
+                            Text(v.isEmpty ? "—" : String(format: "%.1f°", v[v.count / 2]))
+                            Text(v.last.map { String(format: "%.1f°", $0) } ?? "—")
+                            Text("\(Int((100.0 * Double(v.count) / Double(n)).rounded()))%")
+                        }
+                        .font(.caption.monospacedDigit())
+                    }
+                }
+            }
+        }
+    }
+
+    private func component(_ k: Int, _ axis: Int) -> [Double] {
+        guard figure.positions.indices.contains(k) else { return [] }
+        return figure.positions[k].map { p in FigureSeries.usable(p) ? Double(p[axis]) : .nan }
+    }
+
+    private func chart(_ values: [Double], title: String, unit: String, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.subheadline.weight(.medium))
             Chart {
                 // NaN frames are dropped rather than plotted as zero: an
-                // undefined angle is a gap in the trace, not a straight leg.
+                // undefined value is a gap in the trace, not a measurement.
                 ForEach(Array(values.enumerated()).filter { $0.element.isFinite }, id: \.offset) { i, v in
-                    LineMark(x: .value("Time", series.time(i)),
-                             y: .value("Angle", Double(v)))
+                    LineMark(x: .value("Time", figure.time(i)), y: .value(unit, v))
+                        .foregroundStyle(color)
                 }
             }
             .chartXAxisLabel("Seconds")
-            .chartYAxisLabel("Degrees")
+            .chartYAxisLabel(unit)
+            .chartYScale(domain: .automatic(includesZero: false))
             .frame(height: 150)
         }
     }
 
-    private func detrendChart(_ joint: Joint, series: GaitSeries) -> some View {
-        let values = series.detrendedZ[joint] ?? []
-        return VStack(alignment: .leading, spacing: 4) {
-            Text(joint.csvName.capitalized).font(.subheadline.weight(.medium))
-            Chart {
-                ForEach(Array(values.enumerated()).filter { $0.element.isFinite }, id: \.offset) { i, v in
-                    LineMark(x: .value("Time", series.time(i)),
-                             y: .value("Detrended z", Double(v)))
-                }
-            }
-            .chartXAxisLabel("Seconds")
-            .chartYAxisLabel("Metres")
-            .frame(height: 150)
-        }
-    }
+    /// "left ankle dorsiflexion" -> "Left ankle dorsiflexion"; keeps "PIP".
+    static func title(_ name: String) -> String { name.prefix(1).uppercased() + name.dropFirst() }
 }
 
 /// Shares the session folder itself, so AirDrop hands over the video, the

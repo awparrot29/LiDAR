@@ -108,6 +108,24 @@ func testNaming() {
           "spine landmarks at SpinePose's indices")
     check(SpineJoint.spine03.fileStem(.posture) == "3.13_spine_03", "spine file name like the web app's")
     check(SpineProfile.spine.angles[1].fileStem(.posture) == "3.13_upper_thoracic_angle", "spine angle file name")
+    // Charts and figure data: the web app's angles and *_TRACES for each kind.
+    if #available(macOS 14.0, iOS 17.0, *) {
+        func blank<J>(_ profile: KeypointProfile<J>) -> FigureSeries {
+            FigureSeries(keypoints: KeypointSeries(profile: profile, positions: [:], frameCount: 3, frameRate: 60))
+        }
+        let toe = blank(FootProfile.toeTap), foot = blank(FootProfile.foot), spine = blank(SpineProfile.spine)
+        check(toe.angles.count == 2 && toe.traces.map { toe.names[$0] } == ["left big toe", "right big toe", "left heel", "right heel"],
+              "toe-tap charts: 2 angles, TOE_TAP_TRACES")
+        check(foot.angles.count == 8 && foot.traces.count == 6, "foot charts: 8 angles, FOOT_TRACES")
+        check(spine.angles.count == 6 && spine.traces.map { spine.names[$0] } == ["head", "neck", "spine 03", "hip"],
+              "spine charts: 6 angles, SPINE_TRACES")
+        let hand = FigureSeries(hand: HandSeries(positions: [:], frameCount: 3, frameRate: 60))
+        check(hand.angles.count == 15 && hand.traces.count == 6 && hand.centreName == "wrist", "hand charts: 15 angles, HAND_TRACES")
+        let gait = FigureSeries(gait: GaitSeries.empty)
+        check(gait.angles.count == 6 && gait.traces.count == 4 && gait.bones.count == Joint.bones.count, "gait charts: 6 angles, TORSO_TRACES")
+        let right = FigureSeries.angles([[SIMD3(1, 0, 1)], [SIMD3(0, 0, 1)], [SIMD3(0, 1, 1)]], a: 0, v: 1, c: 2, count: 1)
+        check(abs(right[0] - 90) < 0.01, "angle from positions: a right angle is 90 degrees")
+    }
     if #available(macOS 14.0, iOS 17.0, *) {
         let b = WholeBodyPose.box(around: [.init(x: 0, y: 0, score: 1), .init(x: 100, y: 200, score: 1)])!
         check(abs(b.midX - 50) < 1e-6 && abs(b.midY - 100) < 1e-6 && abs(b.width - 125) < 1e-6 && abs(b.height - 250) < 1e-6,

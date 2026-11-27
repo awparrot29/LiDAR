@@ -10,7 +10,6 @@
 		172ED21CC2AD57B5E52FCB1C /* FrameWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CF79720E9F1EB67B44F82D3 /* FrameWriter.swift */; };
 		1D7B971144DCBD84A4AAE5A8 /* SkeletonPlaybackView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28B1753850435DE7E0AF755F /* SkeletonPlaybackView.swift */; };
 		2E110382B455ADA07C87E82B /* SessionListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56EFB7157ED348AF9B6950F8 /* SessionListView.swift */; };
-		D1A2B3C4E5F60718293A4B03 /* HandPlaybackView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A2B3C4E5F60718293A4B04 /* HandPlaybackView.swift */; };
 		D1A2B3C4E5F60718293A4B05 /* FootProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A2B3C4E5F60718293A4B06 /* FootProcessor.swift */; };
 		D1A2B3C4E5F60718293A4B01 /* HandProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A2B3C4E5F60718293A4B02 /* HandProcessor.swift */; };
 		C7A1D3E5F7092B4D6E8F0A12 /* EditRecordingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7A1D3E5F7092B4D6E8F0A13 /* EditRecordingView.swift */; };
@@ -41,7 +40,6 @@
 		522574F43FD09ED0EF7355FE /* AngleCalculator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AngleCalculator.swift; sourceTree = "<group>"; };
 		56EFB7157ED348AF9B6950F8 /* SessionListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionListView.swift; sourceTree = "<group>"; };
 		D1A2B3C4E5F60718293A4B06 /* FootProcessor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FootProcessor.swift; sourceTree = "<group>"; };
-		D1A2B3C4E5F60718293A4B04 /* HandPlaybackView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HandPlaybackView.swift; sourceTree = "<group>"; };
 		D1A2B3C4E5F60718293A4B02 /* HandProcessor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HandProcessor.swift; sourceTree = "<group>"; };
 		C7A1D3E5F7092B4D6E8F0A13 /* EditRecordingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditRecordingView.swift; sourceTree = "<group>"; };
 		7DE5A4574A7E634E15DA5532 /* Session.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Session.swift; sourceTree = "<group>"; };
@@ -117,7 +115,6 @@
 			isa = PBXGroup;
 			children = (
 				56EFB7157ED348AF9B6950F8 /* SessionListView.swift */,
-				D1A2B3C4E5F60718293A4B04 /* HandPlaybackView.swift */,
 				D1A2B3C4E5F60718293A4B06 /* FootProcessor.swift */,
 				D1A2B3C4E5F60718293A4B02 /* HandProcessor.swift */,
 				C7A1D3E5F7092B4D6E8F0A13 /* EditRecordingView.swift */,
@@ -237,7 +234,6 @@
 				FC6E3CDCD7A816DCA3DB3339 /* PoseExtractor.swift in Sources */,
 				172ED21CC2AD57B5E52FCB1C /* FrameWriter.swift in Sources */,
 				2E110382B455ADA07C87E82B /* SessionListView.swift in Sources */,
-				D1A2B3C4E5F60718293A4B03 /* HandPlaybackView.swift in Sources */,
 				D1A2B3C4E5F60718293A4B05 /* FootProcessor.swift in Sources */,
 				D1A2B3C4E5F60718293A4B01 /* HandProcessor.swift in Sources */,
 				C7A1D3E5F7092B4D6E8F0A12 /* EditRecordingView.swift in Sources */,
