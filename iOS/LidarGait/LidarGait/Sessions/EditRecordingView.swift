@@ -29,8 +29,8 @@ struct EditRecordingView: View {
     @State private var start: Double = 0
     @State private var end: Double = 1
     @State private var rotation = 0
-    /// Which MDS-UPDRS test this recording is: chosen here, after crop and
-    /// rotate, so recording itself needs no setup.
+    /// Which MDS-UPDRS test this recording is: chosen on the record screen
+    /// before recording (and saved with it); changeable here to fix a mistake.
     @State private var chosenTest: MDSTest = .gait
     @State private var showTestPicker = false
     /// What automatic detection found (nil: not run, or nothing clear), and
@@ -148,7 +148,7 @@ struct EditRecordingView: View {
             HStack {
                 Image(systemName: chosenTest.isHand ? "hand.raised" : chosenTest.isFoot ? "shoeprints.fill" : "figure.walk")
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Test").font(.caption2).foregroundStyle(.secondary)
+                    Text("Test (chosen before recording)").font(.caption2).foregroundStyle(.secondary)
                     Text(chosenTest.label).font(.callout.weight(.semibold)).lineLimit(1)
                 }
                 Spacer()
@@ -382,6 +382,7 @@ struct TestPicker: View {
                                 HStack {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(test.label)
+                                        Text(test.instructions).font(.caption).foregroundStyle(.secondary)
                                         if case .notOnPhone(let reason) = test.kind {
                                             Text(reason).font(.caption).foregroundStyle(.secondary)
                                         } else if let t = KeypointTest(test: test), !WholeBodyPose.isInstalled(t.model) {

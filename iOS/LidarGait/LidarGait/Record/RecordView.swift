@@ -21,6 +21,7 @@ struct RecordView: View {
     @AppStorage("depthMapping") private var depthMappingRaw: String = DepthMapping.rotate90CW.rawValue
     /// MDS-UPDRS item for the next recording; remembered between launches.
     @AppStorage("testID") private var testID: String = MDSTest.gait.rawValue
+    @State private var showTestPicker = false
     @State private var captureWarning: String?
     /// Self-timer, for recording yourself: seconds of spoken countdown before
     /// recording starts (0 = off), and seconds after which it stops on its own.
@@ -91,6 +92,8 @@ struct RecordView: View {
                     }
                 }
                 Spacer()
+                testCard
+                    .padding(.bottom, 12)
                 controls
             }
             .padding()
@@ -104,9 +107,9 @@ struct RecordView: View {
                             ? "Recording. It stops by itself after \(autoStop) s, or tap the red button."
                             : "Recording. Tap the red button again when the walk is done.")
             } else if !coordinator.backgroundState.isReady {
-                stageBanner("Step 1: put the phone where it will stay, aim at the empty room, and tap Scan empty room.\nStep 2: have the person step in, then tap the red button to record.")
+                stageBanner("Step 1: choose the test below, put the phone where it will stay, aim at the empty room and tap Scan empty room.\nStep 2: have the person get in position, then tap the red button to record.")
             } else {
-                stageBanner("Ready. Keep the phone where it is, have the person step in, then tap the red button to record.")
+                stageBanner("Ready. Keep the phone where it is, have the person get in position, then tap the red button to record.")
             }
 
             if let countdown {
@@ -312,6 +315,40 @@ struct RecordView: View {
         .allowsHitTesting(false)
     }
 
+    /// The test to record, chosen before recording, with the web app's
+    /// description of what to do. Tap to choose another.
+    private var testCard: some View {
+        Button { showTestPicker = true } label: {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: selectedTest.isHand ? "hand.raised" : selectedTest.isFoot ? "shoeprints.fill"
+                      : selectedTest.isSpine ? "figure.stand" : "figure.walk")
+                    .font(.title3)
+                    .frame(width: 28)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack {
+                        Text("Test").font(.caption2.weight(.semibold)).foregroundStyle(.white.opacity(0.7))
+                        Spacer()
+                        Text(coordinator.isRecording ? "" : "Change ›").font(.caption.weight(.semibold))
+                    }
+                    Text(selectedTest.label).font(.callout.weight(.semibold)).lineLimit(1)
+                    Text(selectedTest.instructions)
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.85))
+                        .lineLimit(3)
+                        .multilineTextAlignment(.leading)
+                }
+            }
+            .foregroundStyle(.white)
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 14))
+        }
+        .disabled(coordinator.isRecording || isBusy || countdown != nil)
+        .sheet(isPresented: $showTestPicker) {
+            TestPicker(selection: Binding(get: { selectedTest }, set: { testID = $0.rawValue }))
+        }
+    }
+
     private var controls: some View {
         HStack(alignment: .top) {
             timerMenu
@@ -370,7 +407,7 @@ struct RecordView: View {
                 .foregroundStyle(.white)
                 .padding(10)
                 .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
-                .padding(.bottom, 170)   // clears the record button and the test picker above it
+                .padding(.bottom, 270)   // clears the record button and the test card above it
         }
         .allowsHitTesting(false)
     }
@@ -456,13 +493,14 @@ struct RecordView: View {
     /// (the post-hoc pose pass that writes the CSVs) starts from there.
     private func finishRecording() async {
         isFinishing = true
+        coordinator.testID = selectedTest.rawValue   // chosen before recording
         let session = await coordinator.stopRecording()
         isFinishing = false
         guard let session else {
             result = .failed("The recording couldn't be saved.")
             return
         }
-        // The test is chosen on the Edit recording screen, which opens next.
+        // The test was chosen before recording; Edit recording opens next.
         store.reload()
         cropSession = session
     }

@@ -203,6 +203,10 @@ final class ARSessionCoordinator: NSObject, ObservableObject, ARSessionDelegate 
     /// an asset writer that is being finalized, and depth.bin would end up
     /// one frame longer than the count in the manifest — which silently
     /// misaligns every depth lookup after it.
+    /// The MDS-UPDRS test being recorded, chosen on the record screen;
+    /// saved into the recording's session.json when it stops.
+    var testID: String?
+
     func stopRecording() async -> Session? {
         guard isRecording, let url = sessionURL else { return nil }
         isRecording = false
@@ -219,6 +223,7 @@ final class ARSessionCoordinator: NSObject, ObservableObject, ARSessionDelegate 
             manifest.depthScale = depthScale
             manifest.backgroundCameraDrift = cameraDrift
             manifest.startedAt = Date().addingTimeInterval(-manifest.duration)
+            manifest.testID = testID
             try SessionStore.write(manifest, to: url)
             // Not fatal if it fails: the crop screen just has no suggestion.
             try? LiveQualitySample.write(liveQuality, to: url)

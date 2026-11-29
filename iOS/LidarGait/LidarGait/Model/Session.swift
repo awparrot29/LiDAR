@@ -157,6 +157,30 @@ enum MDSTest: String, CaseIterable, Codable, Identifiable {
 
     var label: String { "\(rawValue) · \(title)" }
 
+    /// What the person does, and what is measured: the web app's own
+    /// description (app.py TEST_META), shown when choosing the test.
+    var instructions: String {
+        switch self {
+        case .fingerTapRight, .fingerTapLeft:         return "Tap index finger to thumb as fast as possible for ~10 sec. Records speed, amplitude, and rhythm decay of each tap."
+        case .handMovementsRight, .handMovementsLeft: return "Open and close the fist fully as fast as possible for ~10 sec. Records amplitude and speed of hand opening."
+        case .pronationRight, .pronationLeft:         return "Rapidly alternate palm-up and palm-down for ~10 sec. Records rotational speed and regularity."
+        case .toeTapRight: return "While seated, tap the right toe up and down repeatedly for ~10 sec. Records cadence, lift amplitude (ankle dorsiflexion), and hesitations."
+        case .toeTapLeft: return "While seated, tap the left toe up and down repeatedly for ~10 sec. Records cadence, lift amplitude (ankle dorsiflexion), and hesitations."
+        case .legAgilityRight: return "While seated, stamp the right foot rapidly for ~10 sec. Records lift height, speed, and regularity. Tracks heel and toe separately."
+        case .legAgilityLeft: return "While seated, stamp the left foot rapidly for ~10 sec. Records lift height, speed, and regularity. Tracks heel and toe separately."
+        case .arising: return "Rise from an armless chair with arms crossed over the chest. Records trunk lean, rise speed, and balance on completion."
+        case .gait: return "Walk ~10 m, turn, and return. Records step length, cadence, arm swing, and trunk posture throughout."
+        case .freezing: return "Walk through a doorway and turn twice. Detects hesitation, shuffling, and freezing episodes."
+        case .postural: return "Stand and recover from an unexpected backward pull on the shoulders. Records trunk displacement and recovery time."
+        case .posture: return "Stand naturally with eyes open. Records vertebral-level angles (lumbar through cervical) using the SpinePose 37-keypoint model to quantify stooped posture."
+        case .posturalTremorRight: return "Hold the right arm outstretched and still for ~10 sec. Records involuntary oscillation amplitude and frequency."
+        case .posturalTremorLeft: return "Hold the left arm outstretched and still for ~10 sec. Records involuntary oscillation amplitude and frequency."
+        case .kineticTremorRight: return "Move the right index finger repeatedly from your nose to a fixed target. Records tremor amplitude during intentional movement."
+        case .kineticTremorLeft: return "Move the left index finger repeatedly from your nose to a fixed target. Records tremor amplitude during intentional movement."
+        case .restTremor: return "Sit quietly with hands placed on the chair arms and feet flat on the floor for 10 sec. Records wrist and ankle positions from all four limbs simultaneously — use the output CSVs to score RUE, LUE, RLE, and LLE rest tremor separately."
+        }
+    }
+
     /// Grouped as the web app's dropdown groups them.
     static let groups: [(name: String, tests: [MDSTest])] = [
         ("Whole body", [.arising, .gait, .freezing, .postural, .restTremor, .posture]),
