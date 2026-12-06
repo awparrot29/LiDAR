@@ -57,12 +57,29 @@ actually exists and what needs your decision.
    deliberately never smooths: impossible samples are dropped, missing ones are
    written as `nan`, never filled in, because 4-6 Hz tremor and freezing onset are
    the signal. So app and web app won't match frame for frame.
-3. **The hand, foot and posture tests were built (2026-11-26/27) following
+3. **Hand finger depth (2026-12-06), a departure from your hand profile.**
+   On the first real hand recording (3.5b, hand at 0.32 m) Apple's depth map
+   drew the open hand as a mitten: fingertips had LiDAR depth in only ~30% of
+   frames, and only when the fist was closed, so the app measured a 53 mm
+   "hand opening" against your pipeline's 131 mm. The app now puts every finger
+   joint at the palm's depth (camera position from Apple's hand detector,
+   found in ~100% of frames), and rejects palm readings that would make the
+   palm >1.3x its usual size. Result on that recording: hand opening 135 mm
+   vs your 131 mm, correlation 0.98, 6 mm median difference; palm length 75 mm
+   in both. Cost: finger movement towards/away from the camera isn't measured.
+   Your pipeline fills missing depth from nearby frames instead (it once put
+   the thumb tip 22 cm from the index tip). Also: a hand test done with the
+   other hand is now reported on the Diagnosis page (Apple labels left/right
+   correctly on the back camera; checked on that recording).
+   Note: `mediapipe==0.10.14` (requirements.txt) is no longer on PyPI for
+   Python 3.9 on a Mac; 0.10.21 still has `mp.solutions` and ran your hand
+   pipeline fine. Check it before the next Azure deploy.
+4. **The hand, foot and posture tests were built (2026-11-26/27) following
    your profiles**; check they match what you intended (hand picked by side,
    a = right; the 25 cm / 0.8 m / 1.5 m limits; full-resolution models). None
    has been compared with your pipeline on a real recording of that test yet.
    SpinePose's CC-BY-NC licence rules out selling the app with it.
-4. **`imu.csv` changed** (2026-11-26). It used to hold the camera's facing
+5. **`imu.csv` changed** (2026-11-26). It used to hold the camera's facing
    direction, which is why `sessiongeom.py` read every iPhone recording as
    landscape. New recordings hold gravity in Stray Scanner's layout and units
    (about -9.8 m/s² on y in portrait). Recordings made before that date will still

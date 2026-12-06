@@ -71,6 +71,30 @@ enum HandJoint: String, CaseIterable, Hashable {
 
     func fileStem(_ test: MDSTest) -> String { Joint.stem(csvName, test) }
 
+    /// For a finger joint: its finger's knuckle (the thumb's is its CMC) and
+    /// how many joints out from it this one is. Nil for the palm's joints
+    /// (wrist, thumb CMC, the four MCPs), which the LiDAR sees reliably.
+    var knuckle: (joint: HandJoint, hops: Int)? {
+        switch self {
+        case .thumbMCP: return (.thumbCMC, 1)
+        case .thumbIP: return (.thumbCMC, 2)
+        case .thumbTip: return (.thumbCMC, 3)
+        case .indexPIP: return (.indexMCP, 1)
+        case .indexDIP: return (.indexMCP, 2)
+        case .indexTip: return (.indexMCP, 3)
+        case .middlePIP: return (.middleMCP, 1)
+        case .middleDIP: return (.middleMCP, 2)
+        case .middleTip: return (.middleMCP, 3)
+        case .ringPIP: return (.ringMCP, 1)
+        case .ringDIP: return (.ringMCP, 2)
+        case .ringTip: return (.ringMCP, 3)
+        case .pinkyPIP: return (.pinkyMCP, 1)
+        case .pinkyDIP: return (.pinkyMCP, 2)
+        case .pinkyTip: return (.pinkyMCP, 3)
+        default: return nil
+        }
+    }
+
     /// HAND_BONES, for drawing.
     static let bones: [(HandJoint, HandJoint)] = [
         (.wrist, .thumbCMC), (.thumbCMC, .thumbMCP), (.thumbMCP, .thumbIP), (.thumbIP, .thumbTip),
@@ -121,6 +145,20 @@ struct HandAngle {
 /// - a 25 cm depth-extent limit instead: a hand is ~20 cm across, so a joint
 ///   more than 25 cm in depth from the hand's median is the wall behind a
 ///   fingertip and is dropped;
+/// - **finger joints at the palm's depth** (the app's own rule, not the web
+///   app's; chosen 2026-12-06 after a replay of the first real recording):
+///   the LiDAR's dots are further apart than a finger is wide at 30 cm, so
+///   Apple's depth map draws an open hand as a mitten. Fingertips land on the
+///   room behind (no reading in ~70% of frames) and finger edges get
+///   in-between depths (joints flung 6-23 cm back). So each finger joint keeps
+///   the camera's position for it (found in nearly every frame) at the palm's
+///   depth. Fingertips drawn from this frame went 30% -> 95%, the worst jumps
+///   17 -> 4 cm. Finger movement towards or away from the camera is not
+///   measured: the CSVs' z for a finger joint is the palm's z;
+/// - **palm readings checked against the palm's size**: a depth that would
+///   make the palm 30% bigger than this person's palm (its median over the
+///   recording's consistent frames) is the room behind it and is dropped.
+///   On the first real recording 11 of 324 frames had only such readings;
 /// - no smoothing (the app's rule: tremor is the signal); a missing joint is
 ///   written as nan, never filled in.
 @available(iOS 17.0, *)
@@ -134,6 +172,37 @@ final class HandProcessor {
     private(set) var gapSampleCount = 0
     private(set) var droppedForExtent = 0
     private(set) var framesWithoutHand = 0
+    /// Frames where no hand on the test's side was found, so the other (or
+    /// an unlabelled) hand was measured: an "a" test is the right hand, "b"
+    /// the left, and a test done with the wrong hand shouldn't pass silently.
+    private(set) var framesOtherHand = 0
+    private var testIsRight = true
+    /// Finger joints placed at the palm's depth (all of them, see above).
+    private(set) var fingersAtPalmDepth = 0
+    /// Palm readings rejected as too far for how big the palm looks.
+    private(set) var droppedPalmTooFar = 0
+    /// This recording's palm size (metres), the reference for that check.
+    private(set) var palmSizeReference: Float?
+    /// A palm reading is rejected when it makes the palm this much bigger
+    /// than the person's usual palm size.
+    static let palmTolerance: Float = 1.3
+
+    /// The palm's size in metres per metre of depth: the largest of its
+    /// lengths and widths (wrist to knuckles, index to little knuckle) as
+    /// seen by the camera, unprojected at 1 m. Times a depth, it is the palm
+    /// size that depth implies. Tilt only shortens some of them, so the
+    /// largest is the most trustworthy.
+    static func palmSize(_ found: [HandJoint: CGPoint], geometry: FrameGeometry) -> Float? {
+        let pairs: [(HandJoint, HandJoint)] = [(.wrist, .indexMCP), (.wrist, .middleMCP), (.wrist, .pinkyMCP), (.indexMCP, .pinkyMCP)]
+        let sizes = pairs.compactMap { a, b -> Float? in
+            guard let pa = found[a], let pb = found[b] else { return nil }
+            return simd_length(geometry.unproject(pa, z: 1) - geometry.unproject(pb, z: 1))
+        }
+        return sizes.count >= 2 ? sizes.max() : nil
+    }
+    /// Off reproduces the web app's rule alone, every joint with its own
+    /// LiDAR depth (Mac runner: LIDARGAIT_WEB_HAND_DEPTH=1), for comparison.
+    var palmDepthForFingers = ProcessInfo.processInfo.environment["LIDARGAIT_WEB_HAND_DEPTH"] == nil
     private(set) var confidenceUsable: Double?
     private(set) var mapping: DepthMapping = .rotate90CW
 
@@ -143,6 +212,7 @@ final class HandProcessor {
                  onProgress: @escaping (Progress) -> Void) async throws {
         let test = manifest.test
         guard case .hand(let right) = test.kind else { return }
+        testIsRight = right
         let range = manifest.processedRange
         mapping = RecordingRotation.mapping(manifest.rotation)
         let geometry = FrameGeometry(manifest: manifest).with(mapping: mapping)
@@ -160,6 +230,8 @@ final class HandProcessor {
         HandJoint.allCases.forEach { positions[$0] = [] }
         var usablePixels = 0, measuredPixels = 0
 
+        // 2a. Raw depth per landmark, then the 25 cm extent check, every frame.
+        var frameDepths: [[HandJoint: Float]?] = Array(repeating: nil, count: manifest.frameCount)
         for i in 0..<manifest.frameCount {
             let frame = try depths.frame(at: i)
             guard range.contains(i) else { continue }
@@ -169,23 +241,66 @@ final class HandProcessor {
                 }
                 measuredPixels += frame.depth.count
             }
+            guard let found = points[safe: i] ?? nil, let frame else { continue }
+            var zs: [HandJoint: Float] = [:]
+            for (joint, point) in found {
+                if let z = Self.minimumDepth(at: point, frame: frame, geometry: geometry) {
+                    zs[joint] = z * manifest.depthScale
+                }
+            }
+            guard zs.count >= 3 else { frameDepths[i] = [:]; continue }
+            let median = zs.values.sorted()[zs.count / 2]
+            var kept: [HandJoint: Float] = [:]
+            for (joint, z) in zs {
+                if abs(z - median) > Self.maxDepthExtent { droppedForExtent += 1; continue }
+                kept[joint] = z
+            }
+            frameDepths[i] = kept
+        }
 
+        // 2b. This person's palm size, from the frames whose palm reads
+        // consistently (see palmSize).
+        let palmReference: Float? = palmDepthForFingers ? {
+            let sizes = (0..<manifest.frameCount).compactMap { i -> Float? in
+                guard let kept = frameDepths[i], let found = points[safe: i] ?? nil else { return nil }
+                let palm = kept.filter { $0.key.knuckle == nil }
+                guard palm.count >= 4, let lo = palm.values.min(), let hi = palm.values.max(), hi - lo < 0.05,
+                      let unit = Self.palmSize(found, geometry: geometry) else { return nil }
+                return unit * palm.values.sorted()[palm.count / 2]
+            }.sorted()
+            return sizes.count >= 10 ? sizes[sizes.count / 2] : nil
+        }() : nil
+        palmSizeReference = palmReference
+
+        // 2c. Positions, with the palm and knuckle checks.
+        for i in 0..<manifest.frameCount {
+            guard range.contains(i) else { continue }
             var measured: [HandJoint: SIMD3<Float>] = [:]
-            if let found = points[safe: i] ?? nil, let frame {
-                var zs: [HandJoint: Float] = [:]
-                for (joint, point) in found {
-                    if let z = Self.minimumDepth(at: point, frame: frame, geometry: geometry) {
-                        zs[joint] = z * manifest.depthScale
+            if let found = points[safe: i] ?? nil, var kept = frameDepths[i] {
+                if palmDepthForFingers {
+                    // A palm reading that would make the palm too big for how
+                    // big it looks is the room behind it: tilting a hand only
+                    // makes it look smaller, never bigger.
+                    if let reference = palmReference, let unit = Self.palmSize(found, geometry: geometry) {
+                        for (joint, z) in kept where joint.knuckle == nil && unit * z > Self.palmTolerance * reference {
+                            kept[joint] = nil
+                            droppedPalmTooFar += 1
+                        }
+                    }
+                    // Every finger joint at the palm's depth (the middle of
+                    // its wrist, thumb-base and knuckle readings), wherever
+                    // the camera sees it in the picture.
+                    let palm = kept.filter { $0.key.knuckle == nil }.map(\.value).sorted()
+                    let palmZ = palm.isEmpty ? nil : palm[palm.count / 2]
+                    for joint in HandJoint.allCases where joint.knuckle != nil && found[joint] != nil {
+                        kept[joint] = palmZ
+                        if palmZ != nil { fingersAtPalmDepth += 1 }
                     }
                 }
-                if zs.count >= 3 {
-                    let median = zs.values.sorted()[zs.count / 2]
-                    for (joint, z) in zs {
-                        if abs(z - median) > Self.maxDepthExtent { droppedForExtent += 1; continue }
-                        measured[joint] = geometry.unproject(found[joint]!, z: z)
-                    }
+                for (joint, z) in kept {
+                    measured[joint] = geometry.unproject(found[joint]!, z: z)
                 }
-            } else {
+            } else if points[safe: i] ?? nil == nil {
                 framesWithoutHand += 1
             }
             if measured.count >= Self.minimumJoints { resolvedFrameCount += 1 }
@@ -220,6 +335,8 @@ final class HandProcessor {
         manifest.prunedJointsByName = [:]
         var reasons: [String: Int] = [:]
         if framesWithoutHand > 0 { reasons["no hand found"] = framesWithoutHand }
+        if framesOtherHand > 0 { reasons["no \(testIsRight ? "right" : "left") hand seen: measured the other hand"] = framesOtherHand }
+        if droppedPalmTooFar > 0 { reasons["palm reading too far for its size"] = droppedPalmTooFar }
         manifest.rejectionSummary = reasons
         manifest.confidenceUsable = confidenceUsable
         manifest.captureWarning = SessionProcessor.captureWarning(confidenceUsable: confidenceUsable)
@@ -271,7 +388,12 @@ final class HandProcessor {
             guard range.contains(results.count) else { results.append(nil); continue }
             let handler = VNImageRequestHandler(cvPixelBuffer: buffer, orientation: orientation, options: [:])
             try? handler.perform([request])
-            results.append(Self.pick(request.results ?? [], right: right))
+            let hands = request.results ?? []
+            let picked = Self.pick(hands, right: right)
+            if picked != nil, !hands.contains(where: { $0.chirality == (right ? .right : .left) }) {
+                framesOtherHand += 1   // only the other hand (or an unsure one) was in view
+            }
+            results.append(picked)
             if results.count % 10 == 0 { onProgress(.pose(frame: results.count, of: frameCount)) }
         }
         if reader.status == .failed, let error = reader.error { throw error }
