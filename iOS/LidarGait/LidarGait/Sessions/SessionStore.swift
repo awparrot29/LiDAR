@@ -237,7 +237,7 @@ extension SessionStore {
             var detected: Any = NSNull()
             switch command.rotation {
             case "auto"?:
-                let r = await RotationDetector.detect(videoURL: session.rgbURL)
+                let r = await RotationDetector.detect(session: session)
                 rotation = r?.turns ?? manifest.rotation
                 if let r { detected = r.turns }
             case let value?:

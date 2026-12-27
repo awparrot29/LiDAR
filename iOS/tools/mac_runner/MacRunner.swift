@@ -17,16 +17,17 @@ struct MacRunner {
             exit(2)
         }
         let url = URL(fileURLWithPath: args[1])
-        guard let manifest = SessionStore.manifest(at: url) else {
+        guard var manifest = SessionStore.manifest(at: url) else {
             print("no readable session.json in \(url.path)")
             exit(1)
         }
         let session = Session(id: manifest.id, url: url, startedAt: manifest.startedAt,
                               duration: manifest.duration, frameCount: manifest.frameCount,
                               frameRate: manifest.frameRate, processedAt: nil)
-        // Report which way up the recording looks (Edit recording's auto-rotate).
-        if let r = await RotationDetector.detect(videoURL: session.rgbURL) {
-            print("detected rotation: \(r.turns) (\(r.turns * 90)°), upright frames \(r.uprightFrames.sorted { $0.key < $1.key }.map { "\($0.key):\($0.value)" }.joined(separator: " "))")
+        // Edit recording's auto-rotate: used unless session.json already has a rotation.
+        if let r = await RotationDetector.detect(session: session) {
+            if manifest.rotationQuarterTurns == nil, r.turns != 0 { manifest.rotationQuarterTurns = r.turns }
+            print("detected rotation: \(r.turns) (\(r.turns * 90)°), upright frames \(r.uprightFrames.sorted { $0.key < $1.key }.map { "\($0.key):\($0.value)" }.joined(separator: " "))\(r.fromTilt ? " (no upright person: from the phone's tilt)" : "")")
         } else {
             print("detected rotation: none")
         }

@@ -314,7 +314,7 @@ struct EditRecordingView: View {
         // detector only works on an upright person.
         if manifest.rotationQuarterTurns == nil {
             detecting = true
-            let result = await RotationDetector.detect(videoURL: session.rgbURL)
+            let result = await RotationDetector.detect(session: session)
             detecting = false
             detectedRotation = result?.turns
             if let turns = result?.turns, turns != rotation {

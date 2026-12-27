@@ -480,4 +480,37 @@ enum DeviceGravity {
     static func accelerometer(cameraTransform t: simd_float4x4) -> SIMD3<Float> {
         SIMD3<Float>(-t.columns.1.y, t.columns.0.y, -t.columns.2.y) * standard
     }
+
+    /// Which way up the phone was held, as RecordingRotation's quarter turns,
+    /// from a recording's imu.csv. Nil when the file can't tell:
+    /// - recordings this app made before 2026-11-26 hold the camera's facing
+    ///   direction there (length 1), not gravity. Real gravity is 9.8 m/s²
+    ///   long, or 1 g in Stray Scanner's files, which also have the
+    ///   rotation-rate columns (alpha_x...) this app never wrote;
+    /// - the phone was nearly flat, or halfway between two orientations.
+    static func quarterTurns(imuCSV text: String) -> Int? {
+        let lines = text.split(whereSeparator: \.isNewline)
+        guard let header = lines.first else { return nil }
+        let names = header.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        guard let first = names.firstIndex(of: "a_x"), names.count > first + 2,
+              names[first + 1] == "a_y", names[first + 2] == "a_z" else { return nil }
+        let rows = lines.dropFirst().compactMap { line -> SIMD3<Float>? in
+            let f = line.split(separator: ",").map { Float($0.trimmingCharacters(in: .whitespaces)) }
+            guard f.count > first + 2, let x = f[first], let y = f[first + 1], let z = f[first + 2],
+                  x.isFinite, y.isFinite, z.isFinite else { return nil }
+            return SIMD3(x, y, z)
+        }
+        guard !rows.isEmpty else { return nil }
+        // The median ignores knocks at the start and end of a recording.
+        func median(_ values: [Float]) -> Float { values.sorted()[values.count / 2] }
+        let g = SIMD3(median(rows.map(\.x)), median(rows.map(\.y)), median(rows.map(\.z)))
+        let length = simd_length(g)
+        let isMetric = abs(length - standard) < 2
+        let isStrayScanner = names.contains("alpha_x") && abs(length - 1) < 0.2
+        guard isMetric || isStrayScanner else { return nil }
+        let x = g.x / length, y = g.y / length
+        guard max(abs(x), abs(y)) > 0.35, max(abs(x), abs(y)) > 1.5 * min(abs(x), abs(y)) else { return nil }
+        if abs(y) > abs(x) { return y < 0 ? 0 : 2 }   // upright : upside down
+        return x > 0 ? 1 : 3                          // on one side : on the other
+    }
 }

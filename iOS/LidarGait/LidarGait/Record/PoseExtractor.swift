@@ -380,6 +380,19 @@ enum RotationDetector {
         /// Frames with an upright body, per orientation (turns -> count).
         var uprightFrames: [Int: Int]
         var framesChecked: Int
+        /// From the phone's tilt, because no upright body was in view.
+        var fromTilt = false
+    }
+
+    /// The pictures first; when they show no upright person, the phone's
+    /// tilt. A hand or foot close-up never shows one, and without this a
+    /// recording made sideways was analysed as if upright (Stray Scanner
+    /// 42ff40d907: hand found in 25 of 320 frames; turned: 319).
+    static func detect(session: Session) async -> Result? {
+        if let seen = await detect(videoURL: session.rgbURL) { return seen }
+        guard let imu = try? String(contentsOf: session.imuURL, encoding: .utf8),
+              let turns = DeviceGravity.quarterTurns(imuCSV: imu) else { return nil }
+        return Result(turns: turns, uprightFrames: [:], framesChecked: 0, fromTilt: true)
     }
 
     /// - Parameter window: seconds of the video to sample (e.g. the crop);

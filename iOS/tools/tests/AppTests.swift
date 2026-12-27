@@ -376,6 +376,21 @@ func testDeviceGravity() {
     check(abs(tilted.y) > abs(tilted.x) && tilted.z < 0, "tilted portrait still reads as portrait (got \(tilted))")
 }
 
+/// Which way up the phone was, from imu.csv, when no person is in view.
+func testRotationFromTilt() {
+    let app = "timestamp, a_x, a_y, a_z\n", stray = "timestamp, a_x, a_y, a_z, alpha_x, alpha_y, alpha_z\n"
+    func turns(_ text: String) -> Int? { DeviceGravity.quarterTurns(imuCSV: text) }
+    check(turns(stray + "1, -0.8467, 0.0151, -0.5360, 0, 0, 0") == 3, "Stray Scanner 42ff40d907 (sideways hand) turns 3")
+    check(turns(app + "1, 9.60, 0.00, -1.99") == 1, "the 2026-11-26 hand recording (other side) turns 1")
+    check(turns(app + "1, 0.1, -9.5, -2.0") == 0, "upright portrait turns 0")
+    check(turns(app + "1, 0.1, 9.5, -2.0") == 2, "upside down turns 2")
+    check(turns(app + "1, 0.95, 0.27, 0.13") == nil, "a pre-fix recording's facing direction is not used")
+    check(turns(app + "1, 0.5, -0.8, -9.7") == nil, "a phone lying flat can't tell")
+    check(turns(app + "1, 6.9, -6.9, 0.5") == nil, "halfway between two orientations can't tell")
+    check(turns(app + "1, 0, -9.8, 0\n2, 30, 2, 5\n3, 0, -9.8, 0") == 0, "a knock doesn't change the answer")
+    check(turns("") == nil && turns(app) == nil && turns("nonsense") == nil, "an empty or odd file is skipped")
+}
+
 // MARK: - Capture check
 
 func testCaptureCheck() {
@@ -406,6 +421,7 @@ struct AppTests {
         testTeleportCannotLockOut()
         testUnprojectIsSubPixel()
         testDeviceGravity()
+        testRotationFromTilt()
 
         if failures.isEmpty {
             print("All \(passed) checks passed.")

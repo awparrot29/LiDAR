@@ -84,6 +84,9 @@ actually exists and what needs your decision.
    landscape. New recordings hold gravity in Stray Scanner's layout and units
    (about -9.8 m/s² on y in portrait). Recordings made before that date will still
    be mis-oriented by the web app.
+   Since 2026-12-27 auto-rotate also uses it: when no upright person is in
+   view (hand and foot close-ups), the recording is turned by the phone's
+   tilt. Older recordings' files are recognised and skipped.
 
 ## Measured, so far
 
