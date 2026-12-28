@@ -406,6 +406,18 @@ func testFootRules() {
     check(!toe.onFloor.contains(.leftAnkle) && !toe.onFloor.contains(.rightKnee), "ankles and knees don't")
 }
 
+func testSteadyBox() {
+    func r(_ x: CGFloat) -> CGRect { CGRect(x: x, y: 0, width: 100, height: 200) }
+    var m = (0..<20).map { (frame: 30 + $0 * 10, box: r(50)) }
+    m[7].box = r(400)   // one bad detection
+    let still = SteadyBox(m, window: 120)
+    check(still.box(at: 29) == nil, "no box before the person appears")
+    check((30..<260).allSatisfy { still.box(at: $0) == r(50) }, "one bad detection doesn't move the box")
+    let walk = SteadyBox((0..<60).map { (frame: $0 * 10, box: r(CGFloat($0) * 10)) }, window: 120)
+    check(abs((walk.box(at: 305)?.minX ?? 0) - 305) < 1, "the box follows someone who moves")
+    check(SteadyBox([], window: 120).box(at: 5) == nil, "nobody found, no box")
+}
+
 // MARK: - Which hand
 
 func testHandLabelNote() {
@@ -461,6 +473,7 @@ struct AppTests {
         testRotationFromTilt()
         testHandLabelNote()
         testFootRules()
+        testSteadyBox()
 
         if failures.isEmpty {
             print("All \(passed) checks passed.")

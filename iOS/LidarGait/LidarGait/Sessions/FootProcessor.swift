@@ -332,6 +332,41 @@ final class WholeBodyPose {
     }
 }
 
+/// The person's box over time, from boxes measured every few frames: the
+/// median of those within `window` frames, in a straight line in between.
+///
+/// The keypoints shift with the box they are looked for in. Re-drawing it
+/// every 10 frames, as rtmlib does, put a jump in the toe track every 10
+/// frames, and one bad box threw the toe 67 pixels (6 cm) for a frame
+/// (toe-tapping recording 2026-12-28_11-06-43). Tapping, tremor and the
+/// other tests are measured from exactly that movement.
+struct SteadyBox {
+    private let frames: [Int]
+    private let boxes: [CGRect]
+
+    init(_ measured: [(frame: Int, box: CGRect)], window: Int) {
+        frames = measured.map(\.frame)
+        boxes = measured.map { m in
+            let near = measured.filter { abs($0.frame - m.frame) <= window }.map(\.box)
+            func median(_ v: (CGRect) -> CGFloat) -> CGFloat {
+                let s = near.map(v).sorted(), k = s.count / 2
+                return s.count % 2 == 1 ? s[k] : (s[k - 1] + s[k]) / 2
+            }
+            return CGRect(x: median(\.minX), y: median(\.minY), width: median(\.width), height: median(\.height))
+        }
+    }
+
+    /// nil before the person first appears; held after the last measurement.
+    func box(at frame: Int) -> CGRect? {
+        guard let first = frames.first, frame >= first else { return nil }
+        guard let next = frames.firstIndex(where: { $0 > frame }) else { return boxes.last }
+        let a = boxes[next - 1], b = boxes[next]
+        let t = CGFloat(frame - frames[next - 1]) / CGFloat(frames[next] - frames[next - 1])
+        return CGRect(x: a.minX + (b.minX - a.minX) * t, y: a.minY + (b.minY - a.minY) * t,
+                      width: a.width + (b.width - a.width) * t, height: a.height + (b.height - a.height) * t)
+    }
+}
+
 /// An upright video frame as RGBA bytes, origin top-left.
 struct RGBAImage {
     var pixels: [UInt8]
@@ -359,10 +394,9 @@ struct RGBAImage {
 /// The keypoint-model tests' pipeline (3.7 toe tapping, 3.8 leg agility,
 /// 3.13 posture), after the web app's TOE_TAP, FOOT and SPINE profiles:
 ///
-/// - the person found by Apple's body detector every 10th frame, and in
-///   between the box around the previous frame's keypoints, as rtmlib's
-///   PoseTracker with det_frequency=10 (the web app finds the person with
-///   YOLOX instead);
+/// - the person found by Apple's body detector every 10th frame, and one
+///   steady box made from those (see SteadyBox). The web app finds the person
+///   with YOLOX and re-draws the box every 10 frames (rtmlib's PoseTracker);
 /// - keypoints from RTMW or SpinePose on the full-resolution frame (the web app shrinks
 ///   the frame to the depth map's 256x192 first, so its feet are a few
 ///   pixels across);
@@ -505,6 +539,51 @@ final class KeypointProcessor<J: ModelJoint> {
                         orientation: CGImagePropertyOrientation, profile: KeypointProfile<J>,
                         onProgress: @escaping (Progress) -> Void) async throws -> [[J: CGPoint]?] {
         let model = try WholeBodyPose(model: profile.model)
+        // 1. The person's box, measured on every 10th frame.
+        let bodyRequest = VNDetectHumanBodyPoseRequest()
+        var measured: [(frame: Int, box: CGRect)] = []
+        _ = try await forEachFrame(session: session) { i, buffer in
+            guard range.contains(i), (i - range.lowerBound) % Self.detectEvery == 0 else { return }
+            let handler = VNImageRequestHandler(cvPixelBuffer: buffer, orientation: orientation, options: [:])
+            try? handler.perform([bodyRequest])
+            let image = RGBAImage(buffer: buffer, orientation: orientation)
+            guard let person = Self.personBox(bodyRequest.results ?? [], width: image.width, height: image.height),
+                  let box = WholeBodyPose.box(around: try model.keypoints(in: image, box: person)) else { return }
+            measured.append((i, box))
+        }
+        let steady = SteadyBox(measured, window: 120)
+
+        // 2. Keypoints on every frame, in the steady box.
+        var results: [[J: CGPoint]?] = []
+        results.reserveCapacity(frameCount)
+        _ = try await forEachFrame(session: session) { i, buffer in
+            defer { if results.count % 10 == 0 { onProgress(.pose(frame: results.count, of: frameCount)) } }
+            // Nobody found means nothing measured. rtmlib looks at the
+            // whole picture instead; tried 2026-12-28 and rejected: on a
+            // close-up of one lower leg (Stray Scanner 2841127df6) it put
+            // both feet on the one foot and lost the tapping toe, and it
+            // found feet in an empty room.
+            guard range.contains(i), let box = steady.box(at: i) else { results.append(nil); return }
+            let image = RGBAImage(buffer: buffer, orientation: orientation)
+            boxes[i] = box
+            let keypoints = try model.keypoints(in: image, box: box)
+            var points: [J: CGPoint] = [:], frameScores: [J: Float] = [:]
+            for joint in profile.joints {
+                let k = keypoints[joint.modelIndex]
+                frameScores[joint] = k.score
+                guard k.score > Self.minimumScore,
+                      k.x >= 0, k.y >= 0, k.x < Float(image.width), k.y < Float(image.height) else { continue }
+                points[joint] = CGPoint(x: CGFloat(k.x) / CGFloat(image.width),
+                                        y: CGFloat(k.y) / CGFloat(image.height))
+            }
+            scores[i] = frameScores
+            results.append(points.isEmpty ? nil : points)
+        }
+        return results
+    }
+
+    /// Runs `body` on each video frame in order; returns how many there were.
+    private func forEachFrame(session: Session, _ body: (Int, CVPixelBuffer) throws -> Void) async throws -> Int {
         let asset = AVURLAsset(url: session.rgbURL)
         guard let track = try await asset.loadTracks(withMediaType: .video).first else {
             throw SessionProcessor.ProcessError.noVideoTrack
@@ -515,51 +594,14 @@ final class KeypointProcessor<J: ModelJoint> {
         output.alwaysCopiesSampleData = false
         reader.add(output)
         reader.startReading()
-
-        let bodyRequest = VNDetectHumanBodyPoseRequest()
-        var results: [[J: CGPoint]?] = []
-        results.reserveCapacity(frameCount)
-        var box: CGRect?
-        var sinceDetection = 0
+        var i = 0
         while let sample = output.copyNextSampleBuffer() {
             guard let buffer = CMSampleBufferGetImageBuffer(sample) else { continue }
-            let i = results.count
-            guard range.contains(i) else { results.append(nil); continue }
-            try autoreleasepool {
-                let image = RGBAImage(buffer: buffer, orientation: orientation)
-                if box == nil || sinceDetection % Self.detectEvery == 0 {
-                    let handler = VNImageRequestHandler(cvPixelBuffer: buffer, orientation: orientation, options: [:])
-                    try? handler.perform([bodyRequest])
-                    if let person = Self.personBox(bodyRequest.results ?? [], width: image.width, height: image.height) {
-                        box = person
-                    }
-                }
-                sinceDetection += 1
-                // Nobody found means nothing measured. rtmlib looks at the
-                // whole picture instead; tried 2026-12-28 and rejected: on a
-                // close-up of one lower leg (Stray Scanner 2841127df6) it put
-                // both feet on the one foot and lost the tapping toe, and it
-                // found feet in an empty room.
-                guard let current = box else { results.append(nil); return }
-                boxes[i] = current
-                let keypoints = try model.keypoints(in: image, box: current)
-                box = WholeBodyPose.box(around: keypoints)
-                var points: [J: CGPoint] = [:], frameScores: [J: Float] = [:]
-                for joint in profile.joints {
-                    let k = keypoints[joint.modelIndex]
-                    frameScores[joint] = k.score
-                    guard k.score > Self.minimumScore,
-                          k.x >= 0, k.y >= 0, k.x < Float(image.width), k.y < Float(image.height) else { continue }
-                    points[joint] = CGPoint(x: CGFloat(k.x) / CGFloat(image.width),
-                                            y: CGFloat(k.y) / CGFloat(image.height))
-                }
-                scores[i] = frameScores
-                results.append(points.isEmpty ? nil : points)
-            }
-            if results.count % 10 == 0 { onProgress(.pose(frame: results.count, of: frameCount)) }
+            try autoreleasepool { try body(i, buffer) }
+            i += 1
         }
         if reader.status == .failed, let error = reader.error { throw error }
-        return results
+        return i
     }
 
     /// The largest person Apple's body detector finds, as the box around
