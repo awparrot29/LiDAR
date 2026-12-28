@@ -30,7 +30,7 @@ actually exists and what needs your decision.
   show as unavailable.
 - **Records** with an optional empty-room scan first, and a self-timer for
   recording yourself (countdown and auto-stop, each off or any whole number from
-  5 to 30 s; the last 3 s of both beep, flash the rear torch and are spoken.
+  5 to 30 s; "Recording starts/ends in 3, 2, 1" with a torch flash on each number, then a piano arpeggio (up = start, down = end).
   The ending flashes are dim because they are in the recording).
 - **Edit recording** before processing: crop the start/end (Auto keeps the
   longest stretch with the whole body in view) and rotate (Auto detects a phone

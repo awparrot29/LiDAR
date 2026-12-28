@@ -136,6 +136,7 @@ struct RecordView: View {
             coordinator.maxSubjectDistance = Float(maxSubjectDistance)
             coordinator.depthMapping = DepthMapping(rawValue: depthMappingRaw) ?? .rotate90CW
             coordinator.start()
+            Announcer.shared.prepare()
         }
         .onDisappear {
             countdownTask?.cancel()
@@ -457,33 +458,41 @@ struct RecordView: View {
     private func startCountdown() {
         let seconds = selfTimer
         countdown = seconds
-        Announcer.shared.say("Recording in \(seconds) seconds")
         countdownTask = Task { @MainActor in
             let end = ContinuousClock.now + .seconds(seconds)
-            guard await countDown(from: seconds, to: end, torch: 1, show: { countdown = $0 }) else { return }
+            guard await countDown(from: seconds, to: end, phrase: .startsIn, torch: 1,
+                                  show: { countdown = $0 }) else { return }
             countdown = nil
             countdownTask = nil
             beginRecording()
         }
     }
 
-    /// Counts down to `end`; the last three seconds each get a beep, a flash
-    /// of the rear torch and the number spoken. The torch is the only light
-    /// that faces the person: the screen points away from them. Timed against
-    /// the clock, so the pauses' small overruns don't add up. Returns false
-    /// if cancelled.
-    private func countDown(from seconds: Int, to end: ContinuousClock.Instant, torch: Float,
-                           show: (Int) -> Void) async -> Bool {
+    /// Counts down to `end`: "Recording starts in", then "3", "2", "1", each
+    /// said as the rear torch flashes. The torch is the only light that faces
+    /// the person: the screen points away from them. Timed against the clock,
+    /// so the pauses' small overruns don't add up. Returns false if cancelled.
+    private func countDown(from seconds: Int, to end: ContinuousClock.Instant, phrase: Announcer.Clip,
+                           torch: Float, show: (Int) -> Void) async -> Bool {
+        // The phrase finishes just before the "3".
+        let phraseStart = end - .seconds(3) - .seconds(Announcer.shared.duration(phrase) + 0.1)
+        var phraseSaid = false
         for remaining in stride(from: seconds, through: 1, by: -1) {
             show(remaining)
             if remaining <= 3 {
-                Announcer.shared.beep()
+                Announcer.shared.play([.one, .two, .three][remaining - 1])
                 coordinator.setTorch(true, brightness: torch)
-                Announcer.shared.say("\(remaining)")
                 try? await Task.sleep(for: .milliseconds(350))
                 coordinator.setTorch(false)
             }
-            try? await Task.sleep(until: end - .seconds(remaining - 1), clock: .continuous)
+            let next = end - .seconds(remaining - 1)
+            if !phraseSaid, phraseStart < next {
+                phraseSaid = true
+                try? await Task.sleep(until: phraseStart, clock: .continuous)
+                if Task.isCancelled { return false }
+                Announcer.shared.play(phrase)
+            }
+            try? await Task.sleep(until: next, clock: .continuous)
             if Task.isCancelled { coordinator.setTorch(false); return false }
         }
         return true
@@ -499,24 +508,21 @@ struct RecordView: View {
             return
         }
         if selfTimer > 0 || autoStop > 0 {
-            Announcer.shared.beep(long: true)
-            Announcer.shared.say("Recording")
+            Announcer.shared.chime(rising: true)
         }
         guard autoStop > 0 else { return }
         let seconds = autoStop
         autoStopTask = Task { @MainActor in
             let end = ContinuousClock.now + .seconds(seconds)
-            try? await Task.sleep(until: end - .seconds(3), clock: .continuous)
-            guard !Task.isCancelled, coordinator.isRecording else { return }
             // Dim: these flashes are in the recording, and a bright one would
             // change the picture's lighting while the test is still going.
-            guard await countDown(from: 3, to: end, torch: 0.1, show: { endingIn = $0 }) else { return }
+            guard await countDown(from: seconds, to: end, phrase: .endsIn, torch: 0.1,
+                                  show: { if $0 <= 3 { endingIn = $0 } }) else { return }
             endingIn = nil
             autoStopTask = nil
             guard coordinator.isRecording else { return }
             await finishRecording()
-            Announcer.shared.beep(long: true)
-            Announcer.shared.say("Done")
+            Announcer.shared.chime(rising: false)
         }
     }
 
@@ -709,37 +715,86 @@ struct TimerPicker: View {
                                   : "Recording starts as soon as you tap the red button"
         let stop = autoStop > 0 ? "and stops by itself after \(autoStop) seconds."
                                 : "and stops when you tap it again."
-        let cue = countdown > 0 || autoStop > 0 ? " The last 3 seconds beep and flash." : ""
+        let cue = countdown > 0 || autoStop > 0 ? " The last 3 seconds are counted aloud, with a flash on each number." : ""
         return start + " " + stop + cue
     }
 }
 
-/// Speaks the countdown and beeps. Neither uses system sounds: those are
+/// Speaks the countdown and plays the chimes. Neither uses system sounds: those are
 /// silenced by the ring/silent switch, and a countdown nobody hears from
 /// across the room is no help to someone recording themselves.
+///
+/// The countdown is rendered to audio beforehand: live speech starts a
+/// varying moment after it is asked for, which put the numbers off the flashes.
 @MainActor
 final class Announcer {
+    enum Clip: String, CaseIterable {
+        case startsIn = "Recording starts in", endsIn = "Recording ends in"
+        case three = "3", two = "2", one = "1"
+    }
+
     static let shared = Announcer()
     private let synthesizer = AVSpeechSynthesizer()
-    private let short = try? AVAudioPlayer(data: Beep.wav(frequency: 880, seconds: 0.15))
-    private let long = try? AVAudioPlayer(data: Beep.wav(frequency: 1320, seconds: 0.5))
+    private var startChime: AVAudioPlayer?
+    private var endChime: AVAudioPlayer?
+    private var clips: [Clip: AVAudioPlayer] = [:]
+    private var renderers: [AVSpeechSynthesizer] = []
 
-    /// A short beep for each of the last three seconds, a longer and higher
-    /// one when recording starts or stops.
-    func beep(long isLong: Bool = false) {
+    /// Renders the countdown's words and the chimes, once.
+    func prepare() {
+        guard renderers.isEmpty else { return }
+        // Off the main thread: computing the notes takes a moment.
+        Task {
+            let (up, down) = await Task.detached { (Sound.arpeggio(rising: true), Sound.arpeggio(rising: false)) }.value
+            startChime = try? AVAudioPlayer(data: up)
+            endChime = try? AVAudioPlayer(data: down)
+            startChime?.prepareToPlay()
+            endChime?.prepareToPlay()
+        }
+        for clip in Clip.allCases {
+            let renderer = AVSpeechSynthesizer()
+            renderers.append(renderer)
+            let recording = SpeechRecording()
+            renderer.write(Self.utterance(clip.rawValue)) { buffer in
+                guard let wav = recording.add(buffer) else { return }
+                Task { @MainActor in
+                    guard self.clips[clip] == nil, let player = try? AVAudioPlayer(data: wav) else { return }
+                    player.prepareToPlay()
+                    self.clips[clip] = player
+                }
+            }
+        }
+    }
+
+    func duration(_ clip: Clip) -> Double { clips[clip]?.duration ?? 1.2 }
+
+    func play(_ clip: Clip) {
         activate()
-        guard let player = isLong ? long : short else { return }
+        guard let player = clips[clip] else { say(clip.rawValue); return }
         player.currentTime = 0
         player.play()
     }
 
+    /// Marks the moment recording starts (rising) or stops (falling).
+    func chime(rising: Bool) {
+        activate()
+        let player = rising ? startChime : endChime
+        player?.currentTime = 0
+        player?.play()
+    }
+
     func say(_ text: String) {
         activate()
+        clips.values.forEach { $0.stop() }
         synthesizer.stopSpeaking(at: .immediate)
+        synthesizer.speak(Self.utterance(text))
+    }
+
+    private static func utterance(_ text: String) -> AVSpeechUtterance {
         let utterance = AVSpeechUtterance(string: text)
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate
         utterance.volume = 1
-        synthesizer.speak(utterance)
+        return utterance
     }
 
     private func activate() {
@@ -749,20 +804,68 @@ final class Announcer {
     }
 }
 
-/// A sine beep as a 16-bit mono WAV, faded at both ends so it doesn't click.
-enum Beep {
-    static func wav(frequency: Double, seconds: Double) -> Data {
-        let rate = 44_100, count = Int(Double(rate) * seconds), fade = 0.01 * Double(rate)
+/// Collects synthesized speech and returns it as a WAV with the silence
+/// before and after the words cut off.
+final class SpeechRecording: @unchecked Sendable {
+    private var samples: [Float] = []
+    private var rate = 22_050.0
+    private var finished = false
+
+    /// The WAV once the last (empty) buffer arrives; nil until then.
+    func add(_ buffer: AVAudioBuffer) -> Data? {
+        guard !finished, let pcm = buffer as? AVAudioPCMBuffer else { return nil }
+        let n = Int(pcm.frameLength)
+        if n > 0 {
+            rate = pcm.format.sampleRate
+            let step = pcm.stride
+            if let f = pcm.floatChannelData { for i in 0..<n { samples.append(f[0][i * step]) } }
+            else if let v = pcm.int16ChannelData { for i in 0..<n { samples.append(Float(v[0][i * step]) / 32_768) } }
+            else if let v = pcm.int32ChannelData { for i in 0..<n { samples.append(Float(v[0][i * step]) / 2_147_483_648) } }
+            return nil
+        }
+        finished = true
+        let loud = (samples.map(abs).max() ?? 0) * 0.03
+        guard loud > 0, let first = samples.firstIndex(where: { abs($0) > loud }),
+              let last = samples.lastIndex(where: { abs($0) > loud }) else { return nil }
+        return Sound.wav(samples: samples[first...last].map(Double.init), rate: Int(rate))
+    }
+}
+
+enum Sound {
+    /// A soft piano arpeggio, C major: up to start, down to end.
+    static func arpeggio(rising: Bool) -> Data {
+        let rate = 44_100.0, spacing = 0.12, ring = 1.3
+        let up = [523.25, 659.26, 783.99, 1046.50]   // C5 E5 G5 C6
+        let notes = rising ? up : up.reversed()
+        var out = [Double](repeating: 0, count: Int((spacing * Double(notes.count - 1) + ring) * rate))
+        for (k, f) in notes.enumerated() {
+            let start = Int(Double(k) * spacing * rate)
+            for i in 0..<Int(ring * rate) {
+                let t = Double(i) / rate
+                var v = 0.0
+                // A struck string: overtones slightly sharp and quicker to
+                // die away, and two strings a touch apart per note.
+                for n in 1...6 {
+                    let h = Double(n), partial = f * h * (1 + 0.0004 * h * h).squareRoot()
+                    let level = pow(h, -1.6) * exp(-t * (2.6 + 1.5 * h))
+                    v += level * (sin(2 * .pi * partial * t) + sin(2 * .pi * partial * 1.0007 * t)) / 2
+                }
+                out[start + i] += v * min(1, t / 0.004) * min(1, (ring - t) / 0.1)
+            }
+        }
+        let peak = out.map(abs).max() ?? 1
+        return wav(samples: out.map { $0 / peak * 0.5 }, rate: Int(rate))
+    }
+
+    /// 16-bit mono WAV.
+    static func wav(samples: [Double], rate: Int) -> Data {
         var data = Data()
         func put<T: FixedWidthInteger>(_ v: T) { withUnsafeBytes(of: v.littleEndian) { data.append(contentsOf: $0) } }
-        data.append(contentsOf: Array("RIFF".utf8)); put(UInt32(36 + count * 2))
+        data.append(contentsOf: Array("RIFF".utf8)); put(UInt32(36 + samples.count * 2))
         data.append(contentsOf: Array("WAVEfmt ".utf8)); put(UInt32(16)); put(UInt16(1)); put(UInt16(1))
         put(UInt32(rate)); put(UInt32(rate * 2)); put(UInt16(2)); put(UInt16(16))
-        data.append(contentsOf: Array("data".utf8)); put(UInt32(count * 2))
-        for i in 0..<count {
-            let envelope = min(1, Double(i) / fade, Double(count - i) / fade)
-            put(Int16(sin(2 * .pi * frequency * Double(i) / Double(rate)) * envelope * 0.9 * 32_767))
-        }
+        data.append(contentsOf: Array("data".utf8)); put(UInt32(samples.count * 2))
+        for v in samples { put(Int16(max(-1, min(1, v)) * 32_767)) }
         return data
     }
 }
