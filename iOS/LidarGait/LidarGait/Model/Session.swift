@@ -157,6 +157,12 @@ enum MDSTest: String, CaseIterable, Codable, Identifiable {
 
     var label: String { "\(rawValue) · \(title)" }
 
+    /// How to film it, where the obvious way fails: the feet are found on a
+    /// person, so a close-up of a foot gives nothing.
+    var framingTip: String? {
+        isFoot ? "Keep your whole body in view, not just the foot." : nil
+    }
+
     /// What the person does, and what is measured: the web app's own
     /// description (app.py TEST_META), shown when choosing the test.
     var instructions: String {
@@ -405,6 +411,11 @@ enum CropSuggestion {
     static let allowedGap: Double = 0.5
     /// A suggestion shorter than this isn't worth making.
     static let minimumLength: Double = 1.0
+
+    /// Only the whole-body tests: a foot, posture or hand test is good with an
+    /// arm hidden or no body in view, and cropping to "all 12 joints visible"
+    /// would cut the test itself out.
+    static func applies(to test: MDSTest) -> Bool { !test.isHand && !test.isFoot && !test.isSpine }
 
     static func isGood(_ s: LiveQualitySample) -> Bool {
         (s.status == .ok || s.status == .tooClose) && s.jointsInView >= Joint.allCases.count

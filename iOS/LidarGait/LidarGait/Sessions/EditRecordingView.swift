@@ -22,7 +22,9 @@ struct EditRecordingView: View {
     var onLater: () -> Void
 
     @State private var samples: [LiveQualitySample] = []
-    @State private var suggestion: Range<Int>?
+    /// The longest stretch with the whole body in view, whatever the test.
+    @State private var bodySuggestion: Range<Int>?
+    private var suggestion: Range<Int>? { CropSuggestion.applies(to: chosenTest) ? bodySuggestion : nil }
     @State private var frameCount = 1
     @State private var frameRate = 60.0
     /// First kept frame, and one past the last kept frame.
@@ -162,6 +164,11 @@ struct EditRecordingView: View {
         .sheet(isPresented: $showTestPicker) {
             TestPicker(selection: $chosenTest)
         }
+        // A crop made for a whole-body test doesn't suit the others.
+        .onChange(of: chosenTest) { _, new in
+            if let body = bodySuggestion, !CropSuggestion.applies(to: new),
+               Int(start.rounded())..<Int(end.rounded()) == body { apply(0..<frameCount) }
+        }
     }
 
     // MARK: - Strip
@@ -235,13 +242,13 @@ struct EditRecordingView: View {
 
     private var explanation: String {
         if chosenTest.isHand {
-            return "Auto-crop looks for a whole body, so for a hand test drag the white handles to keep the part where the hand is doing the test."
+            return "The whole recording is kept. Drag the white handles to keep just the part where the hand is doing the test."
         }
         if chosenTest.isSpine {
             return "Posture: stand naturally with eyes open (as the web app asks). Drag the white handles to keep the part where you're standing still."
         }
         if chosenTest.isFoot {
-            return "Drag the white handles to keep the part where the foot is doing the test; Auto keeps the longest part with the whole body in view."
+            return "The whole recording is kept. Drag the white handles to keep just the part where the foot is doing the test."
         }
         if samples.isEmpty {
             return "No live checks were saved for this recording, so there's no suggestion. Drag the white handles to cut the start or end; Rotate if the phone wasn't upright."
@@ -302,8 +309,8 @@ struct EditRecordingView: View {
         rotation = manifest.rotation
         chosenTest = manifest.testID.flatMap(MDSTest.init(rawValue:)) ?? test
         samples = LiveQualitySample.read(from: session.url)
-        suggestion = CropSuggestion.suggest(samples, frameCount: frameCount, frameRate: frameRate)
-        let initial = suggestion ?? manifest.processedRange
+        bodySuggestion = CropSuggestion.suggest(samples, frameCount: frameCount, frameRate: frameRate)
+        let initial = (CropSuggestion.applies(to: chosenTest) ? bodySuggestion : nil) ?? manifest.processedRange
         start = Double(initial.lowerBound)
         end = Double(max(initial.upperBound, initial.lowerBound + 1))
         frameTimes = await Self.frameTimes(of: session.rgbURL)

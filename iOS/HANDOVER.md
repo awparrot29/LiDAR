@@ -81,6 +81,11 @@ actually exists and what needs your decision.
    a = right; the 25 cm / 0.8 m / 1.5 m limits; full-resolution models). None
    has been compared with your pipeline on a real recording of that test yet.
    SpinePose's CC-BY-NC licence rules out selling the app with it.
+   Foot tests (2026-12-28): film the whole seated person; a close-up of a foot
+   isn't recognised. Toes and heels skip the empty-room scan, whose 12 cm margin
+   would drop a bare foot on the floor (yours is 5 cm). rtmlib's whole-picture
+   fallback when no person is found was tried and rejected: on a close-up it put
+   both feet on the one foot and lost the tapping toe. Your pipeline still has it.
 5. **`imu.csv` changed** (2026-11-26). It used to hold the camera's facing
    direction, which is why `sessiongeom.py` read every iPhone recording as
    landscape. New recordings hold gravity in Stray Scanner's layout and units

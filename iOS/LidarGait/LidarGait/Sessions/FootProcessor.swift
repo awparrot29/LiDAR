@@ -157,6 +157,11 @@ struct KeypointProfile<J: ModelJoint> {
     var traces: [J] = []
     /// Where the figure is centred when following the subject.
     var centre: [J] = []
+    /// Points that touch the floor. The empty-room scan can't be used on
+    /// them: it calls anything within 12 cm of the scanned surface
+    /// background, and bare toes seen from 1.5 m are about 8 cm in front of
+    /// the floor behind them.
+    var onFloor: Set<J> = []
 }
 
 /// 3.13 posture (profiles.py SPINE): the spine chain with the hips, knees
@@ -193,6 +198,10 @@ extension KeypointProfile where J == FootJoint {
         (.leftHeel, .leftAnkle), (.leftAnkle, .leftBigToe), (.leftAnkle, .leftSmallToe), (.leftBigToe, .leftSmallToe),
         (.rightHeel, .rightAnkle), (.rightAnkle, .rightBigToe), (.rightAnkle, .rightSmallToe), (.rightBigToe, .rightSmallToe),
     ] }
+    /// Points that rest on the floor (see KeypointProfile.onFloor).
+    static var soles: Set<FootJoint> {
+        [.leftBigToe, .leftSmallToe, .leftHeel, .rightBigToe, .rightSmallToe, .rightHeel]
+    }
     static var dorsiflexion: [FootAngle] { [
         FootAngle(name: "left ankle dorsiflexion", vertex: .leftAnkle, a: .leftKnee, c: .leftBigToe),
         FootAngle(name: "right ankle dorsiflexion", vertex: .rightAnkle, a: .rightKnee, c: .rightBigToe),
@@ -204,7 +213,8 @@ extension KeypointProfile where J == FootJoint {
         bones: [(.leftKnee, .leftAnkle), (.rightKnee, .rightAnkle)] + feet,
         angles: dorsiflexion,
         maxDepthExtent: 0.8, model: .rtmw, diagnosisPrefix: "foot",
-        traces: [.leftBigToe, .rightBigToe, .leftHeel, .rightHeel], centre: [.leftAnkle, .rightAnkle]) }
+        traces: [.leftBigToe, .rightBigToe, .leftHeel, .rightHeel], centre: [.leftAnkle, .rightAnkle],
+        onFloor: soles) }
 
     static var foot: FootProfile { FootProfile(
         joints: FootJoint.allCases,
@@ -223,7 +233,8 @@ extension KeypointProfile where J == FootJoint {
             FootAngle(name: "right knee", vertex: .rightKnee, a: .rightHip, c: .rightAnkle),
         ] + dorsiflexion,
         maxDepthExtent: 1.5, model: .rtmw, diagnosisPrefix: "foot",
-        traces: [.leftKnee, .rightKnee, .leftBigToe, .rightBigToe, .leftHeel, .rightHeel], centre: [.leftHip, .rightHip]) }
+        traces: [.leftKnee, .rightKnee, .leftBigToe, .rightBigToe, .leftHeel, .rightHeel], centre: [.leftHip, .rightHip],
+        onFloor: soles) }
 
     static func forTest(_ test: MDSTest) -> FootProfile? {
         guard case .foot(let toeTap) = test.kind else { return nil }
@@ -421,7 +432,7 @@ final class KeypointProcessor<J: ModelJoint> {
                 var zs: [J: Float] = [:]
                 for (joint, point) in points {
                     guard let z = HandProcessor.minimumDepth(at: point, frame: frame, geometry: geometry) else { continue }
-                    if let background {
+                    if let background, !profile.onFloor.contains(joint) {
                         let (px, py) = geometry.pixel(for: point)
                         let index = geometry.sourceIndex(x: px, y: py)
                         if !background.isForeground(index: index, depthMM: UInt16(Swift.min(z * 1000, 65535))) {
@@ -524,6 +535,11 @@ final class KeypointProcessor<J: ModelJoint> {
                     }
                 }
                 sinceDetection += 1
+                // Nobody found means nothing measured. rtmlib looks at the
+                // whole picture instead; tried 2026-12-28 and rejected: on a
+                // close-up of one lower leg (Stray Scanner 2841127df6) it put
+                // both feet on the one foot and lost the tapping toe, and it
+                // found feet in an empty room.
                 guard let current = box else { results.append(nil); return }
                 boxes[i] = current
                 let keypoints = try model.keypoints(in: image, box: current)

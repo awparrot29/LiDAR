@@ -248,8 +248,11 @@ extension SessionStore {
             var crop: Range<Int>?
             switch command.crop {
             case "auto"?:
-                crop = CropSuggestion.suggest(LiveQualitySample.read(from: session.url),
-                                              frameCount: manifest.frameCount, frameRate: manifest.frameRate)
+                let test = command.test.flatMap(MDSTest.init(rawValue:)) ?? manifest.test
+                crop = CropSuggestion.applies(to: test)
+                    ? CropSuggestion.suggest(LiveQualitySample.read(from: session.url),
+                                             frameCount: manifest.frameCount, frameRate: manifest.frameRate)
+                    : 0..<manifest.frameCount
             case "whole"?:
                 crop = 0..<manifest.frameCount
             case let value? where value.contains("-"):

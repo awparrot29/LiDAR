@@ -105,7 +105,7 @@ struct RecordView: View {
             } else if coordinator.isRecording {
                 stageBanner(autoStop > 0
                             ? "Recording. It stops by itself after \(autoStop) s, or tap the red button."
-                            : "Recording. Tap the red button again when the walk is done.")
+                            : "Recording. Tap the red button again when the test is done.")
             } else if !coordinator.backgroundState.isReady {
                 stageBanner("Step 1: choose the test below, put the phone where it will stay, aim at the empty room and tap Scan empty room.\nStep 2: have the person get in position, then tap the red button to record.")
             } else {
@@ -334,8 +334,11 @@ struct RecordView: View {
                     Text(selectedTest.instructions)
                         .font(.caption)
                         .foregroundStyle(.white.opacity(0.85))
-                        .lineLimit(3)
+                        .lineLimit(selectedTest.framingTip == nil ? 3 : 2)
                         .multilineTextAlignment(.leading)
+                    if let tip = selectedTest.framingTip {
+                        Text(tip).font(.caption.weight(.semibold)).foregroundStyle(.yellow).lineLimit(1)
+                    }
                 }
             }
             .foregroundStyle(.white)

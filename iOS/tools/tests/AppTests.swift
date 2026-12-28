@@ -391,6 +391,21 @@ func testRotationFromTilt() {
     check(turns("") == nil && turns(app) == nil && turns("nonsense") == nil, "an empty or odd file is skipped")
 }
 
+// MARK: - Foot tests' own rules
+
+func testFootRules() {
+    for id in ["3.4a", "3.7a", "3.8b", "3.13", "3.15b"] {
+        check(!CropSuggestion.applies(to: MDSTest(rawValue: id)!), "\(id) is not cropped to 'whole body in view'")
+    }
+    for id in ["3.9", "3.10"] {
+        check(CropSuggestion.applies(to: MDSTest(rawValue: id)!), "\(id) still is")
+    }
+    check(MDSTest.toeTapRight.framingTip != nil && MDSTest.gait.framingTip == nil, "foot tests say to keep the whole body in view")
+    let toe = FootProfile.toeTap, leg = FootProfile.foot
+    check(toe.onFloor.count == 6 && toe.onFloor == leg.onFloor, "toes and heels skip the empty-room scan")
+    check(!toe.onFloor.contains(.leftAnkle) && !toe.onFloor.contains(.rightKnee), "ankles and knees don't")
+}
+
 // MARK: - Which hand
 
 func testHandLabelNote() {
@@ -445,6 +460,7 @@ struct AppTests {
         testDeviceGravity()
         testRotationFromTilt()
         testHandLabelNote()
+        testFootRules()
 
         if failures.isEmpty {
             print("All \(passed) checks passed.")
