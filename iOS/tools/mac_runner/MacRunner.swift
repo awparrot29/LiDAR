@@ -45,6 +45,7 @@ struct MacRunner {
                 print("test: \(manifest.test.label)")
                 print("frames: \(updated.processedRange.count), resolved: \(updated.resolvedFrames), gaps: \(updated.gapSamples), dropped beyond 25 cm: \(updated.prunedJoints), no hand: \(updated.rejectionSummary["no hand found"] ?? 0)")
                 print("capture check: " + (updated.confidenceUsable.map { String(format: "%.1f%% of depth usable", $0 * 100) } ?? "n/a"))
+                print("which hand: " + (HandLabel.note(updated) ?? "no note"))
             } catch {
                 print("processing failed: \(error)"); exit(1)
             }

@@ -172,9 +172,8 @@ final class HandProcessor {
     private(set) var gapSampleCount = 0
     private(set) var droppedForExtent = 0
     private(set) var framesWithoutHand = 0
-    /// Frames where no hand on the test's side was found, so the other (or
-    /// an unlabelled) hand was measured: an "a" test is the right hand, "b"
-    /// the left, and a test done with the wrong hand shouldn't pass silently.
+    /// Frames whose measured hand Apple labelled as the other one ("a" tests
+    /// are the right hand, "b" the left). Not proof: see HandLabel.
     private(set) var framesOtherHand = 0
     private var testIsRight = true
     /// Finger joints placed at the palm's depth (all of them, see above).
@@ -335,7 +334,7 @@ final class HandProcessor {
         manifest.prunedJointsByName = [:]
         var reasons: [String: Int] = [:]
         if framesWithoutHand > 0 { reasons["no hand found"] = framesWithoutHand }
-        if framesOtherHand > 0 { reasons["no \(testIsRight ? "right" : "left") hand seen: measured the other hand"] = framesOtherHand }
+        if framesOtherHand > 0 { reasons[HandLabel.key(testIsRight: testIsRight)] = framesOtherHand }
         if droppedPalmTooFar > 0 { reasons["palm reading too far for its size"] = droppedPalmTooFar }
         manifest.rejectionSummary = reasons
         manifest.confidenceUsable = confidenceUsable
@@ -390,8 +389,9 @@ final class HandProcessor {
             try? handler.perform([request])
             let hands = request.results ?? []
             let picked = Self.pick(hands, right: right)
-            if picked != nil, !hands.contains(where: { $0.chirality == (right ? .right : .left) }) {
-                framesOtherHand += 1   // only the other hand (or an unsure one) was in view
+            if picked != nil, !hands.contains(where: { $0.chirality == (right ? .right : .left) }),
+               hands.contains(where: { $0.chirality == (right ? .left : .right) }) {
+                framesOtherHand += 1
             }
             results.append(picked)
             if results.count % 10 == 0 { onProgress(.pose(frame: results.count, of: frameCount)) }

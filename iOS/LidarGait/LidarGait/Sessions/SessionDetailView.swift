@@ -585,11 +585,14 @@ struct DiagnosticsBanner: View {
                     Text(String(format: "%.0f%% plausible", m.depthMappingPlausibility * 100))
                 }
 
-                if !m.rejectionSummary.isEmpty {
-                    ForEach(m.rejectionSummary.sorted { $0.value > $1.value }, id: \.key) { kind, count in
-                        LabeledContent(kind.capitalized) { Text("\(count) frames") }
-                            .font(.caption)
-                    }
+                ForEach(m.rejectionSummary.filter { !HandLabel.isLabelCount($0.key) }
+                            .sorted { $0.value > $1.value }, id: \.key) { kind, count in
+                    LabeledContent(kind.capitalized) { Text("\(count) frames") }
+                        .font(.caption)
+                }
+                if let note = HandLabel.note(m) {
+                    Label(note, systemImage: "hand.raised")
+                        .font(.caption)
                 }
             } else {
                 Text("No manifest for this recording.")

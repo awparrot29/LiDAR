@@ -437,6 +437,41 @@ enum CropSuggestion {
     }
 }
 
+// MARK: - Which hand
+
+/// Apple's hand finder says whether a hand is a left or a right one, but it
+/// often gets it backwards when the back of the hand faces the camera (Stray
+/// Scanner 1bdac4b41e and 42ff40d907: a left hand called right in 310 of 320
+/// and 319 of 319 frames). So a label that disagrees with the chosen test is
+/// a reason to check the test, never proof of the wrong hand.
+enum HandLabel {
+    /// Key in SessionManifest.rejectionSummary.
+    static func key(testIsRight: Bool) -> String { "labelled a \(testIsRight ? "left" : "right") hand" }
+    /// What recordings processed before 2026-12-28 stored instead.
+    static func oldKey(testIsRight: Bool) -> String {
+        "no \(testIsRight ? "right" : "left") hand seen: measured the other hand"
+    }
+
+    /// Whether a rejectionSummary entry is this label count (it isn't a rejection).
+    static func isLabelCount(_ key: String) -> Bool {
+        [true, false].contains { key == Self.key(testIsRight: $0) || key == oldKey(testIsRight: $0) }
+    }
+
+    /// The note for the diagnostics page, or nil unless most of the frames
+    /// with a hand in them were labelled as the other one.
+    static func note(_ manifest: SessionManifest) -> String? {
+        guard case .hand(let right) = manifest.test.kind else { return nil }
+        let summary = manifest.rejectionSummary
+        let other = summary[key(testIsRight: right)] ?? summary[oldKey(testIsRight: right)] ?? 0
+        let withHand = manifest.processedRange.count - (summary["no hand found"] ?? 0)
+        guard other > 0, other * 2 > withHand else { return nil }
+        let chosen = right ? "right" : "left", seen = right ? "left" : "right"
+        return "You chose the \(chosen) hand, but it looked like a \(seen) hand in \(other) of \(withHand) frames. "
+            + "This check is often wrong when the back of the hand faces the camera. "
+            + "If it was the \(chosen) hand, ignore this; the measurements aren't affected."
+    }
+}
+
 // MARK: - Rotation
 
 /// How a recording is stood up for analysis. The phone records sensor-native

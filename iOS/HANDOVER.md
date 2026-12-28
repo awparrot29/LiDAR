@@ -68,9 +68,11 @@ actually exists and what needs your decision.
    vs your 131 mm, correlation 0.98, 6 mm median difference; palm length 75 mm
    in both. Cost: finger movement towards/away from the camera isn't measured.
    Your pipeline fills missing depth from nearby frames instead (it once put
-   the thumb tip 22 cm from the index tip). Also: a hand test done with the
-   other hand is now reported on the Diagnosis page (Apple labels left/right
-   correctly on the back camera; checked on that recording).
+   the thumb tip 22 cm from the index tip). Also: the diagnostics
+   page has a note when Apple labels the hand as the other one. It is only a
+   prompt to check: Apple was right on that recording (palm to the camera) but
+   called a left hand right when its back faced the camera (2026-12-27, two
+   recordings, nearly every frame).
    Note: `mediapipe==0.10.14` (requirements.txt) is no longer on PyPI for
    Python 3.9 on a Mac; 0.10.21 still has `mp.solutions` and ran your hand
    pipeline fine. Check it before the next Azure deploy.

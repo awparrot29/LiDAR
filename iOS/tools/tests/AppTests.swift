@@ -391,6 +391,28 @@ func testRotationFromTilt() {
     check(turns("") == nil && turns(app) == nil && turns("nonsense") == nil, "an empty or odd file is skipped")
 }
 
+// MARK: - Which hand
+
+func testHandLabelNote() {
+    func manifest(_ test: String, _ summary: [String: Int]) -> SessionManifest {
+        var m = SessionManifest(id: "t", startedAt: Date(), duration: 5, frameCount: 324, frameRate: 60,
+                                depthWidth: 256, depthHeight: 192, rgbWidth: 1920, rgbHeight: 1440,
+                                fx: 1, fy: 1, cx: 1, cy: 1, processedAt: nil)
+        m.testID = test; m.rejectionSummary = summary
+        return m
+    }
+    let new = HandLabel.key(testIsRight: false), old = HandLabel.oldKey(testIsRight: false)
+    let note = HandLabel.note(manifest("3.4b", [new: 310, "no hand found": 10]))
+    check(note?.contains("chose the left hand") == true && note?.contains("310 of 314") == true,
+          "a left-hand test labelled right gets a note (got \(note ?? "nil"))")
+    check(HandLabel.note(manifest("3.4b", [old: 310])) != nil, "recordings saved with the old wording get the note too")
+    check(HandLabel.note(manifest("3.4b", [new: 20])) == nil, "a few odd frames are not worth a note")
+    check(HandLabel.note(manifest("3.4b", [:])) == nil, "no note when the labels agree")
+    check(HandLabel.note(manifest("3.10", [new: 310])) == nil, "never on a test that isn't a hand test")
+    check(HandLabel.isLabelCount(new) && HandLabel.isLabelCount(old) && !HandLabel.isLabelCount("no hand found"),
+          "the label count is kept out of the rejection list")
+}
+
 // MARK: - Capture check
 
 func testCaptureCheck() {
@@ -422,6 +444,7 @@ struct AppTests {
         testUnprojectIsSubPixel()
         testDeviceGravity()
         testRotationFromTilt()
+        testHandLabelNote()
 
         if failures.isEmpty {
             print("All \(passed) checks passed.")
