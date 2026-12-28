@@ -28,6 +28,9 @@ struct RecordView: View {
     @AppStorage("selfTimerSeconds") private var selfTimer: Int = 0
     @AppStorage("autoStopSeconds") private var autoStop: Int = 0
     @State private var countdown: Int?
+    /// Seconds left before an automatic stop, shown for the last three.
+    @State private var endingIn: Int?
+    @State private var showTimer = false
     @State private var countdownTask: Task<Void, Never>?
     @State private var autoStopTask: Task<Void, Never>?
 
@@ -39,11 +42,13 @@ struct RecordView: View {
         case saved(tracked: Int, frames: Int, test: MDSTest)
         case later
         case failed(String)
+        case notRecorded
         var id: String {
             switch self {
             case .saved(let t, let f, _): return "saved-\(t)-\(f)"
             case .later:                  return "later"
             case .failed(let m):          return "failed-\(m)"
+            case .notRecorded:            return "notRecorded"
             }
         }
     }
@@ -100,7 +105,7 @@ struct RecordView: View {
 
             if coordinator.backgroundState.isCapturing {
                 stageBanner("Hold still — capturing the empty room.\nMake sure nobody is in frame.")
-            } else if countdown != nil {
+            } else if countdown != nil || endingIn != nil {
                 EmptyView()
             } else if coordinator.isRecording {
                 stageBanner(autoStop > 0
@@ -113,7 +118,11 @@ struct RecordView: View {
             }
 
             if let countdown {
-                countdownOverlay(countdown)
+                countdownOverlay(countdown, message: "Get to your starting spot.\nRecording starts when the countdown ends.",
+                                 hint: "Tap the button to cancel")
+            } else if let endingIn {
+                countdownOverlay(endingIn, message: "Keep going.\nRecording stops when the countdown ends.",
+                                 hint: "Tap the button to stop now")
             }
 
             if isFinishing {
@@ -240,20 +249,8 @@ struct RecordView: View {
     /// spot, spoken aloud so it can be heard from across the room, and an
     /// optional stop so nobody has to come back to the phone mid-walk.
     private var timerMenu: some View {
-        Menu {
-            Picker("Countdown before recording", selection: $selfTimer) {
-                Text("No countdown").tag(0)
-                Text("5 s countdown").tag(5)
-                Text("10 s countdown").tag(10)
-                Text("15 s countdown").tag(15)
-            }
-            Picker("Stop automatically", selection: $autoStop) {
-                Text("Stop by tapping").tag(0)
-                Text("Stop after 10 s").tag(10)
-                Text("Stop after 15 s").tag(15)
-                Text("Stop after 20 s").tag(20)
-                Text("Stop after 30 s").tag(30)
-            }
+        Button {
+            showTimer = true
         } label: {
             // Beside the record button and labelled, because recording
             // yourself starts here: set the countdown, then tap record.
@@ -280,6 +277,9 @@ struct RecordView: View {
             }
         }
         .accessibilityLabel("Self-timer: \(timerLabel)")
+        .sheet(isPresented: $showTimer) {
+            TimerPicker(countdown: $selfTimer, autoStop: $autoStop)
+        }
         .disabled(coordinator.isRecording || isBusy || countdown != nil)
         .opacity(coordinator.isRecording ? 0.4 : 1)
     }
@@ -295,18 +295,18 @@ struct RecordView: View {
         }
     }
 
-    private func countdownOverlay(_ seconds: Int) -> some View {
+    private func countdownOverlay(_ seconds: Int, message: String, hint: String) -> some View {
         VStack(spacing: 12) {
             Text("\(seconds)")
                 .font(.system(size: 120, weight: .bold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(.white)
                 .contentTransition(.numericText(countsDown: true))
-            Text("Get to your starting spot.\nRecording starts when the countdown ends.")
+            Text(message)
                 .font(.callout)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.white)
-            Text("Tap the button to cancel")
+            Text(hint)
                 .font(.caption)
                 .foregroundStyle(.white.opacity(0.7))
         }
@@ -444,6 +444,8 @@ struct RecordView: View {
         } else if coordinator.isRecording {
             autoStopTask?.cancel()
             autoStopTask = nil
+            endingIn = nil
+            coordinator.setTorch(false)
             Task { await finishRecording() }
         } else if selfTimer > 0 {
             startCountdown()
@@ -453,42 +455,68 @@ struct RecordView: View {
     }
 
     private func startCountdown() {
-        countdown = selfTimer
-        Announcer.shared.say("Recording in \(selfTimer) seconds")
+        let seconds = selfTimer
+        countdown = seconds
+        Announcer.shared.say("Recording in \(seconds) seconds")
         countdownTask = Task { @MainActor in
-            for remaining in stride(from: selfTimer, through: 1, by: -1) {
-                countdown = remaining
-                if remaining <= 3 {
-                    // The last three seconds are spoken ("3, 2, 1") and flashed
-                    // on the rear torch, the only light that faces the person:
-                    // the screen points away from them during a recording.
-                    Announcer.shared.say("\(remaining)")
-                    coordinator.setTorch(true)
-                    try? await Task.sleep(for: .milliseconds(350))
-                    coordinator.setTorch(false)
-                    try? await Task.sleep(for: .milliseconds(650))
-                } else {
-                    try? await Task.sleep(for: .seconds(1))
-                }
-                if Task.isCancelled { coordinator.setTorch(false); return }
-            }
+            let end = ContinuousClock.now + .seconds(seconds)
+            guard await countDown(from: seconds, to: end, torch: 1, show: { countdown = $0 }) else { return }
             countdown = nil
             countdownTask = nil
             beginRecording()
         }
     }
 
+    /// Counts down to `end`; the last three seconds each get a beep, a flash
+    /// of the rear torch and the number spoken. The torch is the only light
+    /// that faces the person: the screen points away from them. Timed against
+    /// the clock, so the pauses' small overruns don't add up. Returns false
+    /// if cancelled.
+    private func countDown(from seconds: Int, to end: ContinuousClock.Instant, torch: Float,
+                           show: (Int) -> Void) async -> Bool {
+        for remaining in stride(from: seconds, through: 1, by: -1) {
+            show(remaining)
+            if remaining <= 3 {
+                Announcer.shared.beep()
+                coordinator.setTorch(true, brightness: torch)
+                Announcer.shared.say("\(remaining)")
+                try? await Task.sleep(for: .milliseconds(350))
+                coordinator.setTorch(false)
+            }
+            try? await Task.sleep(until: end - .seconds(remaining - 1), clock: .continuous)
+            if Task.isCancelled { coordinator.setTorch(false); return false }
+        }
+        return true
+    }
+
     private func beginRecording() {
         coordinator.startRecording()
-        if selfTimer > 0 || autoStop > 0 { Announcer.shared.say("Recording") }
+        guard coordinator.isRecording else {
+            // The camera wasn't ready; don't tell someone across the room
+            // that it is recording.
+            Announcer.shared.say("Recording did not start")
+            result = .notRecorded
+            return
+        }
+        if selfTimer > 0 || autoStop > 0 {
+            Announcer.shared.beep(long: true)
+            Announcer.shared.say("Recording")
+        }
         guard autoStop > 0 else { return }
         let seconds = autoStop
         autoStopTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(seconds))
+            let end = ContinuousClock.now + .seconds(seconds)
+            try? await Task.sleep(until: end - .seconds(3), clock: .continuous)
             guard !Task.isCancelled, coordinator.isRecording else { return }
+            // Dim: these flashes are in the recording, and a bright one would
+            // change the picture's lighting while the test is still going.
+            guard await countDown(from: 3, to: end, torch: 0.1, show: { endingIn = $0 }) else { return }
+            endingIn = nil
             autoStopTask = nil
-            Announcer.shared.say("Done")
+            guard coordinator.isRecording else { return }
             await finishRecording()
+            Announcer.shared.beep(long: true)
+            Announcer.shared.say("Done")
         }
     }
 
@@ -532,6 +560,7 @@ struct RecordView: View {
         case .saved(let tracked, _, _): return tracked == 0 ? "No body found" : "Recording saved"
         case .later:                    return "Saved for later"
         case .failed:                   return "Couldn't finish processing"
+        case .notRecorded:              return "Recording didn't start"
         case nil:                       return ""
         }
     }
@@ -551,6 +580,8 @@ struct RecordView: View {
             return "The recording is saved but not processed. Open it in Sessions and tap Process recording when you're ready."
         case .failed(let message):
             return message + "\n\nThe recording itself is saved. Open it in Sessions and tap Process recording to try again."
+        case .notRecorded:
+            return "The camera wasn't ready, so nothing was recorded. Please try again."
         case nil:
             return ""
         }
@@ -626,22 +657,112 @@ struct ARPreviewView: UIViewRepresentable {
     func updateUIView(_ uiView: ARSCNView, context: Context) {}
 }
 
-/// Speaks the countdown. Speech rather than system sounds: those are
+/// Chooses the self-timer on two wheels, like the Clock app's timer: any
+/// whole number of seconds from 5 to 30, or off.
+struct TimerPicker: View {
+    @Binding var countdown: Int
+    @Binding var autoStop: Int
+    @Environment(\.dismiss) private var dismiss
+
+    static let choices = [0] + Array(5...30)
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 12) {
+                HStack(spacing: 0) {
+                    wheel("Countdown", off: "None", value: $countdown)
+                    wheel("Stop after", off: "Manual", value: $autoStop)
+                }
+                Text(summary)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal)
+                Spacer(minLength: 0)
+            }
+            .padding(.top, 8)
+            .navigationTitle("Self-timer")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+        }
+        .presentationDetents([.medium])
+    }
+
+    private func wheel(_ title: String, off: String, value: Binding<Int>) -> some View {
+        VStack(spacing: 0) {
+            Text(title).font(.headline)
+            Picker(title, selection: value) {
+                ForEach(Self.choices, id: \.self) { n in
+                    Text(n == 0 ? off : "\(n) sec").monospacedDigit().tag(n)
+                }
+            }
+            .pickerStyle(.wheel)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var summary: String {
+        let start = countdown > 0 ? "Recording starts \(countdown) seconds after you tap the red button"
+                                  : "Recording starts as soon as you tap the red button"
+        let stop = autoStop > 0 ? "and stops by itself after \(autoStop) seconds."
+                                : "and stops when you tap it again."
+        let cue = countdown > 0 || autoStop > 0 ? " The last 3 seconds beep and flash." : ""
+        return start + " " + stop + cue
+    }
+}
+
+/// Speaks the countdown and beeps. Neither uses system sounds: those are
 /// silenced by the ring/silent switch, and a countdown nobody hears from
 /// across the room is no help to someone recording themselves.
 @MainActor
 final class Announcer {
     static let shared = Announcer()
     private let synthesizer = AVSpeechSynthesizer()
+    private let short = try? AVAudioPlayer(data: Beep.wav(frequency: 880, seconds: 0.15))
+    private let long = try? AVAudioPlayer(data: Beep.wav(frequency: 1320, seconds: 0.5))
+
+    /// A short beep for each of the last three seconds, a longer and higher
+    /// one when recording starts or stops.
+    func beep(long isLong: Bool = false) {
+        activate()
+        guard let player = isLong ? long : short else { return }
+        player.currentTime = 0
+        player.play()
+    }
 
     func say(_ text: String) {
-        let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
-        try? session.setActive(true)
+        activate()
         synthesizer.stopSpeaking(at: .immediate)
         let utterance = AVSpeechUtterance(string: text)
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate
         utterance.volume = 1
         synthesizer.speak(utterance)
+    }
+
+    private func activate() {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+        try? session.setActive(true)
+    }
+}
+
+/// A sine beep as a 16-bit mono WAV, faded at both ends so it doesn't click.
+enum Beep {
+    static func wav(frequency: Double, seconds: Double) -> Data {
+        let rate = 44_100, count = Int(Double(rate) * seconds), fade = 0.01 * Double(rate)
+        var data = Data()
+        func put<T: FixedWidthInteger>(_ v: T) { withUnsafeBytes(of: v.littleEndian) { data.append(contentsOf: $0) } }
+        data.append(contentsOf: Array("RIFF".utf8)); put(UInt32(36 + count * 2))
+        data.append(contentsOf: Array("WAVEfmt ".utf8)); put(UInt32(16)); put(UInt16(1)); put(UInt16(1))
+        put(UInt32(rate)); put(UInt32(rate * 2)); put(UInt16(2)); put(UInt16(16))
+        data.append(contentsOf: Array("data".utf8)); put(UInt32(count * 2))
+        for i in 0..<count {
+            let envelope = min(1, Double(i) / fade, Double(count - i) / fade)
+            put(Int16(sin(2 * .pi * frequency * Double(i) / Double(rate)) * envelope * 0.9 * 32_767))
+        }
+        return data
     }
 }

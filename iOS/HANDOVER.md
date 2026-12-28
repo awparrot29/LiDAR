@@ -29,8 +29,9 @@ actually exists and what needs your decision.
   `iOS/tools/models/build_models.sh` once before building, or those tests
   show as unavailable.
 - **Records** with an optional empty-room scan first, and a self-timer for
-  recording yourself (5/10/15 s spoken countdown, the rear torch flashes for the
-  last 3 s, optional auto-stop).
+  recording yourself (countdown and auto-stop, each off or any whole number from
+  5 to 30 s; the last 3 s of both beep, flash the rear torch and are spoken.
+  The ending flashes are dim because they are in the recording).
 - **Edit recording** before processing: crop the start/end (Auto keeps the
   longest stretch with the whole body in view) and rotate (Auto detects a phone
   held sideways or upside down from the pictures).

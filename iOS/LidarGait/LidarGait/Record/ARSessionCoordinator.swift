@@ -143,14 +143,14 @@ final class ARSessionCoordinator: NSObject, ObservableObject, ARSessionDelegate 
     /// Returns false when the device won't allow it; the spoken countdown
     /// still works then.
     @discardableResult
-    func setTorch(_ on: Bool) -> Bool {
+    func setTorch(_ on: Bool, brightness: Float = 1) -> Bool {
         guard let device = ARWorldTrackingConfiguration.configurableCaptureDeviceForPrimaryCamera,
               device.hasTorch, device.isTorchAvailable else { return false }
         do {
             try device.lockForConfiguration()
             defer { device.unlockForConfiguration() }
             if on {
-                try device.setTorchModeOn(level: AVCaptureDevice.maxAvailableTorchLevel)
+                try device.setTorchModeOn(level: Swift.min(brightness, AVCaptureDevice.maxAvailableTorchLevel))
             } else {
                 device.torchMode = .off
             }
@@ -163,7 +163,7 @@ final class ARSessionCoordinator: NSObject, ObservableObject, ARSessionDelegate 
     // MARK: - Recording
 
     func startRecording() {
-        // Never record with the torch lit: it changes the scene's lighting.
+        // Start with the torch off: it changes the scene's lighting.
         setTorch(false)
         guard !isRecording, let frame = session.currentFrame else { return }
 
