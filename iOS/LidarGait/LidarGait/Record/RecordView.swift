@@ -316,8 +316,8 @@ struct RecordView: View {
         .allowsHitTesting(false)
     }
 
-    /// The test to record, chosen before recording, with the web app's
-    /// description of what to do. Tap to choose another.
+    /// The test to record, chosen before recording, with what
+    /// to do. Tap for all the steps or another test.
     private var testCard: some View {
         Button { showTestPicker = true } label: {
             HStack(alignment: .top, spacing: 10) {
@@ -332,13 +332,13 @@ struct RecordView: View {
                         Text(coordinator.isRecording ? "" : "Change ›").font(.caption.weight(.semibold))
                     }
                     Text(selectedTest.label).font(.callout.weight(.semibold)).lineLimit(1)
-                    Text(selectedTest.instructions)
-                        .font(.caption)
-                        .foregroundStyle(.white.opacity(0.85))
-                        .lineLimit(selectedTest.framingTip == nil ? 3 : 2)
+                    Text(selectedTest.guide.summary)
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.9))
+                        .fixedSize(horizontal: false, vertical: true)
                         .multilineTextAlignment(.leading)
-                    if let tip = selectedTest.framingTip {
-                        Text(tip).font(.caption.weight(.semibold)).foregroundStyle(.yellow).lineLimit(1)
+                    if !coordinator.isRecording {
+                        Text("See all the steps ›").font(.subheadline.weight(.semibold)).foregroundStyle(.yellow)
                     }
                 }
             }

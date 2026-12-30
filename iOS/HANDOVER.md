@@ -28,6 +28,9 @@ actually exists and what needs your decision.
   CC-BY-NC, non-commercial only) aren't in git: run
   `iOS/tools/models/build_models.sh` once before building, or those tests
   show as unavailable.
+- **Test menu** says how to do and film each test (`Model/TestGuide.swift`:
+  steps after the MDS-UPDRS wording, distances that worked with this app). It
+  replaces the web app's descriptions; please check the wording.
 - **Records** with an optional empty-room scan first, and a self-timer for
   recording yourself (countdown and auto-stop, each off or any whole number from
   5 to 30 s; "Recording starts/ends in 3, 2, 1" with a torch flash on each number, then a piano arpeggio (up = start, down = end).

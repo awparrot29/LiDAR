@@ -29,6 +29,7 @@
 		67E90EDFA3CC493099A1BCD6 /* SessionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D04ADAC63A748A99115190C /* SessionStore.swift */; };
 		9DE943FCABA34B6981F92F4D /* PoseValidator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 289EC9D7866D435A8FFC2C00 /* PoseValidator.swift */; };
 		A241984A136F45FE887CC1DA /* BackgroundModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0CDF0AD984640598918E811 /* BackgroundModel.swift */; };
+		A7E3000000000000000000B1 /* TestGuide.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7E3000000000000000000F1 /* TestGuide.swift */; };
 		61340B0170004AABB64337ED /* FrameGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F7E88CD9A614AF8A033A500 /* FrameGeometry.swift */; };
 /* End PBXBuildFile section */
 
@@ -56,6 +57,7 @@
 		3D04ADAC63A748A99115190C /* SessionStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionStore.swift; sourceTree = "<group>"; };
 		289EC9D7866D435A8FFC2C00 /* PoseValidator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PoseValidator.swift; sourceTree = "<group>"; };
 		D0CDF0AD984640598918E811 /* BackgroundModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundModel.swift; sourceTree = "<group>"; };
+		A7E3000000000000000000F1 /* TestGuide.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestGuide.swift; sourceTree = "<group>"; };
 		6F7E88CD9A614AF8A033A500 /* FrameGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FrameGeometry.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -90,6 +92,7 @@
 				7DE5A4574A7E634E15DA5532 /* Session.swift */,
 				289EC9D7866D435A8FFC2C00 /* PoseValidator.swift */,
 				D0CDF0AD984640598918E811 /* BackgroundModel.swift */,
+				A7E3000000000000000000F1 /* TestGuide.swift */,
 				6F7E88CD9A614AF8A033A500 /* FrameGeometry.swift */,
 			);
 			path = Model;
@@ -249,6 +252,7 @@
 				67E90EDFA3CC493099A1BCD6 /* SessionStore.swift in Sources */,
 				9DE943FCABA34B6981F92F4D /* PoseValidator.swift in Sources */,
 				A241984A136F45FE887CC1DA /* BackgroundModel.swift in Sources */,
+				A7E3000000000000000000B1 /* TestGuide.swift in Sources */,
 				61340B0170004AABB64337ED /* FrameGeometry.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

@@ -400,7 +400,15 @@ func testFootRules() {
     for id in ["3.9", "3.10"] {
         check(CropSuggestion.applies(to: MDSTest(rawValue: id)!), "\(id) still is")
     }
-    check(MDSTest.toeTapRight.framingTip != nil && MDSTest.gait.framingTip == nil, "foot tests say to keep the whole body in view")
+    for test in MDSTest.allCases {
+        let g = test.guide, all = ([g.summary] + g.steps + g.camera).joined(separator: " ").lowercased()
+        check(!g.steps.isEmpty && !g.camera.isEmpty, "\(test.rawValue) says what to do and how to film it")
+        let other = test.side == "right" ? " left " : " right "
+        check(test.side == nil || !all.contains(other), "\(test.rawValue) doesn't mention the other side")
+    }
+    let listed = MDSTest.families.flatMap(\.tests)
+    check(listed.count == 13 && Set(listed.flatMap { $0 }) == Set(MDSTest.allCases), "every test is in the menu, sides paired (\(listed.count))")
+    check(MDSTest.postural.guide.safety != nil, "the pull test warns about falling")
     let toe = FootProfile.toeTap, leg = FootProfile.foot
     check(toe.onFloor.count == 6 && toe.onFloor == leg.onFloor, "toes and heels skip the empty-room scan")
     check(!toe.onFloor.contains(.leftAnkle) && !toe.onFloor.contains(.rightKnee), "ankles and knees don't")

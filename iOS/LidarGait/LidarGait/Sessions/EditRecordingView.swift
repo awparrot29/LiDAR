@@ -375,37 +375,31 @@ struct TestPicker: View {
 
     @Binding var selection: MDSTest
     @Environment(\.dismiss) private var dismiss
+    /// The test whose steps are showing, by number ("3.7").
+    @State private var opened: String?
 
     var body: some View {
         NavigationStack {
-            List {
-                ForEach(MDSTest.groups, id: \.name) { group in
-                    Section(group.name) {
-                        ForEach(group.tests) { test in
-                            Button {
-                                selection = test
-                                dismiss()
-                            } label: {
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(test.label)
-                                        Text(test.instructions).font(.caption).foregroundStyle(.secondary)
-                                        if case .notOnPhone(let reason) = test.kind {
-                                            Text(reason).font(.caption).foregroundStyle(.secondary)
-                                        } else if let t = KeypointTest(test: test), !WholeBodyPose.isInstalled(t.model) {
-                                            Text("the \(t.model.displayName) model isn't in this build").font(.caption).foregroundStyle(.secondary)
-                                        }
-                                    }
-                                    Spacer()
-                                    if test == selection {
-                                        Image(systemName: "checkmark").foregroundStyle(.tint)
-                                    }
-                                }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 14) {
+                        Text("Tap a test to see how to do it.")
+                            .font(.title3)
+                            .foregroundStyle(.secondary)
+                        ForEach(MDSTest.families, id: \.name) { group in
+                            Text(group.name).font(.title2.bold()).padding(.top, 8)
+                            ForEach(group.tests, id: \.first) { family in
+                                card(family).id(family[0].familyNumber)
                             }
-                            .foregroundStyle(Self.available(test) ? .primary : .secondary)
-                            .disabled(!Self.available(test))
                         }
                     }
+                    .padding()
+                }
+                .background(Color(.systemGroupedBackground))
+                .onAppear {
+                    opened = selection.familyNumber
+                    // After the opened card has been laid out.
+                    DispatchQueue.main.async { proxy.scrollTo(selection.familyNumber, anchor: .top) }
                 }
             }
             .navigationTitle("Which test?")
@@ -414,5 +408,87 @@ struct TestPicker: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             }
         }
+    }
+
+    private func card(_ family: [MDSTest]) -> some View {
+        let test = family.contains(selection) ? selection : family[0]
+        let isOpen = opened == test.familyNumber
+        return VStack(alignment: .leading, spacing: 14) {
+            Button {
+                withAnimation { opened = isOpen ? nil : test.familyNumber }
+            } label: {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("\(test.familyNumber)  \(test.familyTitle)").font(.title3.bold())
+                        Spacer()
+                        if family.contains(selection) {
+                            Image(systemName: "checkmark.circle.fill").foregroundStyle(.tint)
+                        }
+                        Image(systemName: isOpen ? "chevron.up" : "chevron.down").foregroundStyle(.secondary)
+                    }
+                    Text(test.guide.summary).font(.title3)
+                }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(isOpen ? "Hides the steps" : "Shows the steps")
+
+            if isOpen { details(family, test.guide) }
+        }
+        .padding()
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    /// The choice above the steps, so it can be made without scrolling past
+    /// them; any safety warning above both.
+    @ViewBuilder
+    private func details(_ family: [MDSTest], _ guide: TestGuide) -> some View {
+        if let safety = guide.safety {
+            Label(safety, systemImage: "exclamationmark.triangle.fill")
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(.orange)
+        }
+        if let reason = Self.unavailableReason(family[0]) {
+            Text(reason).font(.body).foregroundStyle(.secondary)
+        } else {
+            HStack(spacing: 10) {
+                ForEach(family) { test in
+                    Button {
+                        selection = test
+                        dismiss()
+                    } label: {
+                        Text(test.sideLabel ?? "Use this test")
+                            .font(.title3.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 36)
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+            }
+        }
+        list("What to do", guide.steps, numbered: true)
+        list("Setting up the phone", guide.camera, numbered: false)
+    }
+
+    private func list(_ title: String, _ items: [String], numbered: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.headline).foregroundStyle(.secondary)
+            ForEach(Array(items.enumerated()), id: \.offset) { i, item in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(numbered ? "\(i + 1)." : "•").bold().monospacedDigit()
+                    Text(item).fixedSize(horizontal: false, vertical: true)
+                }
+                .font(.title3)
+            }
+        }
+    }
+
+    private static func unavailableReason(_ test: MDSTest) -> String? {
+        if case .notOnPhone(let reason) = test.kind { return reason }
+        if let t = KeypointTest(test: test), !WholeBodyPose.isInstalled(t.model) {
+            return "Not available: the \(t.model.displayName) model isn't in this build."
+        }
+        return available(test) ? nil : "Not available on this phone."
     }
 }
