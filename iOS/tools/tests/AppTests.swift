@@ -428,6 +428,38 @@ func testSteadyBox() {
     check(SteadyBox([], window: 120).box(at: 5) == nil, "nobody found, no box")
 }
 
+// MARK: - Loose clothing and cropped bodies
+
+func testSurfaceDepth() {
+    // A sleeve sloping 12 mm per pixel across and 5 down.
+    func patch(_ extra: (Int, Int) -> Int = { _, _ in 0 }) -> [FrameGeometry.Sample] {
+        var s: [FrameGeometry.Sample] = []
+        for y in -2...2 { for x in -2...2 {
+            s.append(.init(dx: Float(x), dy: Float(y), mm: UInt16(1300 + 12 * x + 5 * y + extra(x, y))))
+        } }
+        return s.sorted { $0.mm < $1.mm }
+    }
+    check(abs(FrameGeometry.surface(patch(), x: 0, y: 0) - 1300) < 1, "depth at the point itself on a slope")
+    check(abs(FrameGeometry.surface(patch(), x: 0.4, y: 0) - 1304.8) < 1, "and between pixels, without a step")
+    let wall = FrameGeometry.surface(patch { x, _ in x == 2 ? 95 : 0 }, x: 0, y: 0)
+    check(abs(wall - 1300) < 2, "a second surface just behind doesn't pull it (got \(wall))")
+}
+
+func testUnsteady() {
+    func wave(_ hz: Float, _ metres: Float) -> [SIMD3<Float>] {
+        (0..<600).map { SIMD3(metres * sin(2 * .pi * hz * Float($0) / 60), 0, 1) }
+    }
+    check(Unsteady.flickerMM(wave(5, 0.02))! < Unsteady.limit, "a 5 Hz tremor is not flicker")
+    check(Unsteady.flickerMM(wave(6, 0.04))! < Unsteady.limit, "nor a large 6 Hz one")
+    var seed: UInt32 = 1
+    let noise = (0..<600).map { _ -> SIMD3<Float> in
+        seed = seed &* 1664525 &+ 1013904223
+        return SIMD3(0, Float(seed >> 16) / 65535 * 0.02 - 0.01, 1)
+    }
+    check(Unsteady.flickerMM(noise)! > Unsteady.limit, "a point jumping about by a centimetre is")
+    check(Unsteady.flickerMM(Array(repeating: SIMD3(repeating: .nan), count: 600)) == nil, "a joint that was never seen isn't judged")
+}
+
 // MARK: - Processing again
 
 func testDepthArchive() {
@@ -511,6 +543,8 @@ struct AppTests {
         testFootRules()
         testSteadyBox()
         testDepthArchive()
+        testSurfaceDepth()
+        testUnsteady()
 
         if failures.isEmpty {
             print("All \(passed) checks passed.")

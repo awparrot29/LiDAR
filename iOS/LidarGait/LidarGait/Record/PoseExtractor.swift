@@ -93,6 +93,9 @@ final class PoseExtractor {
             }
         }
 
+        // A joint out of the picture has no depth: what would be read there is
+        // whatever stands at the picture's edge.
+        imagePoints = imagePoints.filter { (0.0...1.0).contains($0.value.x) && (0.0...1.0).contains($0.value.y) }
         guard !imagePoints.isEmpty else { return nil }
         return Observation(imagePoints: imagePoints,
                            visionCameraRelative: cameraRelative,
@@ -120,6 +123,21 @@ final class PoseExtractor {
             if best == nil || median < best!.distance { best = (body, median) }
         }
         return best?.body
+    }
+
+    /// The same frames with RTMW's points. Vision's 3D estimate stays: it
+    /// checks how the depth lines up. Where RTMW found nobody, nothing is
+    /// measured.
+    static func replacing(_ observations: [Observation?], with found: [[FootJoint: CGPoint]?]) -> [Observation?] {
+        let joints = Dictionary(uniqueKeysWithValues: Joint.allCases.map { ($0.csvName, $0) })
+        return found.enumerated().map { i, points in
+            guard let points else { return nil }
+            var image: [Joint: CGPoint] = [:]
+            for (joint, p) in points { if let j = joints[joint.csvName] { image[j] = p } }
+            guard !image.isEmpty else { return nil }
+            let old = i < observations.count ? observations[i] : nil
+            return Observation(imagePoints: image, visionCameraRelative: old?.visionCameraRelative ?? [:], confidence: 1)
+        }
     }
 
     /// ARKit's `capturedImage` is always in the sensor's native landscape

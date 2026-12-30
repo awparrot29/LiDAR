@@ -182,6 +182,8 @@ struct SessionManifest: Codable {
     var confidenceUsable: Double?
     /// Plain-language problem found by the capture check, nil when fine.
     var captureWarning: String?
+    /// Rest tremor only: joints whose position flickered (Unsteady), by name.
+    var unsteadyJoints: [String]?
     /// The part of the recording processed (frames, end exclusive), chosen on
     /// the crop screen. Nil means the whole recording. Output files then
     /// cover only this part, with time_s starting at 0 at `trimStart`.
@@ -304,6 +306,7 @@ extension SessionManifest {
         testID = try c.decodeIfPresent(String.self, forKey: .testID)
         confidenceUsable = try c.decodeIfPresent(Double.self, forKey: .confidenceUsable)
         captureWarning = try c.decodeIfPresent(String.self, forKey: .captureWarning)
+        unsteadyJoints = try c.decodeIfPresent([String].self, forKey: .unsteadyJoints)
         trimStart = try c.decodeIfPresent(Int.self, forKey: .trimStart)
         trimEnd = try c.decodeIfPresent(Int.self, forKey: .trimEnd)
         rotationQuarterTurns = try c.decodeIfPresent(Int.self, forKey: .rotationQuarterTurns)
@@ -528,5 +531,34 @@ enum DeviceGravity {
         guard max(abs(x), abs(y)) > 0.35, max(abs(x), abs(y)) > 1.5 * min(abs(x), abs(y)) else { return nil }
         if abs(y) > abs(x) { return y < 0 ? 0 : 2 }   // upright : upside down
         return x > 0 ? 1 : 3                          // on one side : on the other
+    }
+}
+
+/// Joints that flicker too fast to be anything a person does: plain dark or
+/// loose clothing gives the model nothing to hold on to, and it answers a
+/// little differently every frame. In a tremor test that must not be read as
+/// shaking.
+enum Unsteady {
+    /// Millimetres. On 2026-12-30_10-59-38: a wrist shaken at 3 Hz scores 1.0,
+    /// a black-trousered knee that never moved 1.9. A 6 Hz, +-40 mm tremor
+    /// scores 0.4.
+    static let limit: Float = 1.1
+
+    /// Typical size of the fourth difference (which all but ignores movement
+    /// under about 8 Hz at 60 fps), scaled to the flicker that causes it.
+    static func flickerMM(_ p: [SIMD3<Float>]) -> Float? {
+        guard p.count >= 5 else { return nil }
+        let sizes = (0..<(p.count - 4)).compactMap { i -> Float? in
+            let d = p[i] - 4 * p[i + 1] + 6 * p[i + 2] - 4 * p[i + 3] + p[i + 4]
+            let size = (d.x * d.x + d.y * d.y + d.z * d.z).squareRoot()
+            return size.isFinite ? size : nil
+        }.sorted()
+        return sizes.count >= 30 ? sizes[sizes.count / 2] * 1000 / 8.4 : nil
+    }
+
+    static func note(_ m: SessionManifest) -> String? {
+        guard let names = m.unsteadyJoints, !names.isEmpty else { return nil }
+        return "The \(names.formatted(.list(type: .and))) could not be followed steadily, usually because of loose or plain dark clothing. "
+            + "Small movements there are not tremor. The other joints are fine."
     }
 }

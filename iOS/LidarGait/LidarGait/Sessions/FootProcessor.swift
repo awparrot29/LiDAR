@@ -162,6 +162,13 @@ struct KeypointProfile<J: ModelJoint> {
     /// background, and bare toes seen from 1.5 m are about 8 cm in front of
     /// the floor behind them.
     var onFloor: Set<J> = []
+    /// Lowest score that counts.
+    var minimumScore: Float = 0.3
+    /// Frames between looks for the person, and how many frames either side
+    /// the steady box is the median of: long for someone seated or standing,
+    /// short for someone walking.
+    var detectEvery = 10
+    var boxWindow = 120
 }
 
 /// 3.13 posture (profiles.py SPINE): the spine chain with the hips, knees
@@ -235,6 +242,14 @@ extension KeypointProfile where J == FootJoint {
         maxDepthExtent: 1.5, model: .rtmw, diagnosisPrefix: "foot",
         traces: [.leftKnee, .rightKnee, .leftBigToe, .rightBigToe, .leftHeel, .rightHeel], centre: [.leftHip, .rightHip],
         onFloor: soles) }
+
+    /// Where the body tests' 12 joints are looked for (SessionProcessor does
+    /// the measuring). Score: joints in the picture scored 0.65 and up, ones
+    /// cropped out of it 0.48-0.6 (2026-12-30_10-59-38 cropped four ways).
+    static var body: FootProfile { FootProfile(
+        joints: FootJoint.allCases.filter { !soles.contains($0) },
+        bones: [], angles: [], maxDepthExtent: 1.5, model: .rtmw, diagnosisPrefix: "body",
+        minimumScore: 0.6, detectEvery: 5, boxWindow: 20) }
 
     static func forTest(_ test: MDSTest) -> FootProfile? {
         guard case .foot(let toeTap) = test.kind else { return nil }
@@ -316,7 +331,12 @@ final class WholeBodyPose {
             let kx = k[[0, NSNumber(value: j), 0]].floatValue
             let ky = k[[0, NSNumber(value: j), 1]].floatValue
             let score = k[[0, NSNumber(value: j), 2]].floatValue
-            points.append(Keypoint(x: (kx - w / 2) * s + cx, y: (ky - h / 2) * s + cy, score: score))
+            // The finer position within the model's step (convert_rtmw.py);
+            // models converted before 2026-12-30 don't have it.
+            let fine = k.shape[2].intValue >= 5
+            let dx = fine ? k[[0, NSNumber(value: j), 3]].floatValue : 0
+            let dy = fine ? k[[0, NSNumber(value: j), 4]].floatValue : 0
+            points.append(Keypoint(x: (kx + dx - w / 2) * s + cx, y: (ky + dy - h / 2) * s + cy, score: score))
         }
         return points
     }
@@ -412,8 +432,9 @@ final class KeypointProcessor<J: ModelJoint> {
     let profile: KeypointProfile<J>
     init(profile: KeypointProfile<J>) { self.profile = profile }
 
-    static var minimumScore: Float { 0.3 }
-    static var detectEvery: Int { 10 }
+    /// A point within this share of the picture's edge is a guess: asked for a
+    /// joint that is out of view, the model answers with the nearest edge.
+    static var edge: Float { 0.015 }
 
     private(set) var resolvedFrameCount = 0
     private(set) var gapSampleCount = 0
@@ -535,7 +556,7 @@ final class KeypointProcessor<J: ModelJoint> {
     /// The person box each frame's keypoints were found in (picture pixels).
     private(set) var boxes: [Int: CGRect] = [:]
 
-    private func detect(session: Session, frameCount: Int, range: Range<Int>,
+    func detect(session: Session, frameCount: Int, range: Range<Int>,
                         orientation: CGImagePropertyOrientation, profile: KeypointProfile<J>,
                         onProgress: @escaping (Progress) -> Void) async throws -> [[J: CGPoint]?] {
         let model = try WholeBodyPose(model: profile.model)
@@ -543,7 +564,7 @@ final class KeypointProcessor<J: ModelJoint> {
         let bodyRequest = VNDetectHumanBodyPoseRequest()
         var measured: [(frame: Int, box: CGRect)] = []
         _ = try await forEachFrame(session: session) { i, buffer in
-            guard range.contains(i), (i - range.lowerBound) % Self.detectEvery == 0 else { return }
+            guard range.contains(i), (i - range.lowerBound) % profile.detectEvery == 0 else { return }
             let handler = VNImageRequestHandler(cvPixelBuffer: buffer, orientation: orientation, options: [:])
             try? handler.perform([bodyRequest])
             let image = RGBAImage(buffer: buffer, orientation: orientation)
@@ -551,7 +572,7 @@ final class KeypointProcessor<J: ModelJoint> {
                   let box = WholeBodyPose.box(around: try model.keypoints(in: image, box: person)) else { return }
             measured.append((i, box))
         }
-        let steady = SteadyBox(measured, window: 120)
+        let steady = SteadyBox(measured, window: profile.boxWindow)
 
         // 2. Keypoints on every frame, in the steady box.
         var results: [[J: CGPoint]?] = []
@@ -571,8 +592,9 @@ final class KeypointProcessor<J: ModelJoint> {
             for joint in profile.joints {
                 let k = keypoints[joint.modelIndex]
                 frameScores[joint] = k.score
-                guard k.score > Self.minimumScore,
-                      k.x >= 0, k.y >= 0, k.x < Float(image.width), k.y < Float(image.height) else { continue }
+                let u = k.x / Float(image.width), v = k.y / Float(image.height)
+                guard k.score > profile.minimumScore,
+                      u > Self.edge, v > Self.edge, u < 1 - Self.edge, v < 1 - Self.edge else { continue }
                 points[joint] = CGPoint(x: CGFloat(k.x) / CGFloat(image.width),
                                         y: CGFloat(k.y) / CGFloat(image.height))
             }

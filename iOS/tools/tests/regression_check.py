@@ -41,8 +41,11 @@ start = sorted(r[3] for r in hip[:30] if r[3] == r[3])
 end = sorted(r[3] for r in hip[-30:] if r[3] == r[3])
 expect(3.8 < start[len(start)//2] < 4.4, f"subject starts ~4 m away (got {start[len(start)//2]:.2f})")
 expect(0.8 < end[len(end)//2] < 1.3, f"and walks in to ~1 m (got {end[len(end)//2]:.2f})")
-nan = sum(1 for r in rows("right_ankle") if r[3] != r[3])
-expect(nan < 80, f"right ankle gaps < 80 frames (got {nan})")
+# The walker's feet leave the bottom of the picture at frame ~602. Until
+# 2026-12-30 the app went on giving ankle positions there, which were made up.
+ankle = [r[3] == r[3] for r in rows("right_ankle")]
+expect(ankle[:595].count(False) < 20, f"right ankle gaps < 20 while the feet are in view (got {ankle[:595].count(False)})")
+expect(ankle[620:].count(True) < 5, f"no right ankle once the feet are out of the picture (got {ankle[620:].count(True)})")
 
 log = sys.argv[1] + ".log"
 if os.path.exists(log):

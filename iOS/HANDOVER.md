@@ -38,7 +38,9 @@ actually exists and what needs your decision.
 - **Edit recording** before processing: crop the start/end (Auto keeps the
   longest stretch with the whole body in view) and rotate (Auto detects a phone
   held sideways or upside down from the pictures).
-- **Processes on the phone**: Apple's 2D body detector for the joints, LiDAR for
+- **Processes on the phone**: RTMW (the foot tests' model) for the 12 body joints,
+  or Apple's 2D body detector in a build without it. Joints outside the picture
+  are left blank, so part of the body may be cropped. LiDAR for
   the depth, then the 18 CSVs in **your current format** (csvout.py:
   `3.10_left_knee.csv`, header row, `time_s` first).
 - **Shows**, for every test, the video, a 3D stick figure (follow the body, or
@@ -119,7 +121,7 @@ measure, known distances), and nothing on impaired movement or real tremor.
 
 - Build/install: see `iOS/tools/README.md` and the commands in git history.
   Free developer account: the install expires every 7 days and needs a rebuild.
-- Tests, before any deploy: `iOS/tools/tests/run_tests.sh` (174 checks, seconds)
+- Tests, before any deploy: `iOS/tools/tests/run_tests.sh` (181 checks, seconds)
   and `--regression` (the whole pipeline on the sample walk, ~1.5 min).
 - Run the app's own pipeline on any Stray Scanner recording on a Mac:
   `iOS/tools/stray_to_session.py` + `iOS/tools/mac_runner/run.sh`.
@@ -128,6 +130,10 @@ measure, known distances), and nothing on impaired movement or real tremor.
 
 ## Known open problems
 
+- Rest tremor through clothing (2026-12-30): wrists are steady to ~1 mm, but a
+  plain black trouser knee flickers by ~10 mm. The Details page names such joints
+  (`Unsteady`). An elbow on an arm pointing at the camera still picks up false
+  distance changes (up to 2 cm while that hand shakes).
 - The live preview assumes the phone is upright, so the live checks (and the
   crop suggestion) are weaker for sideways recordings.
 - After the switch to the 2D detector, the right hip-to-knee length varied more

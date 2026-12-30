@@ -34,7 +34,7 @@ venv/bin/python "$HERE/convert_rtmw.py" rtmw/end2end.onnx RTMWWholeBody.mlpackag
 [ -f spinepose/spinepose-l_simspine-256x192.onnx ] || { mkdir -p spinepose && \
   curl -sSL -o spinepose/spinepose-l_simspine-256x192.onnx "$SPINE"; }
 venv/bin/python "$HERE/convert_rtmw.py" spinepose/spinepose-l_simspine-256x192.onnx SpinePose.mlpackage \
-  "SpinePose large (simspine 256x192, the LiDAR web app's spinepose 'large'). Input: 192x256 crop, raw 0-255 RGB. Output: 37 x (x, y, score) in crop pixels. CC-BY-NC 4.0."
+  "SpinePose large (simspine 256x192, the LiDAR web app's spinepose 'large'). Input: 192x256 crop, raw 0-255 RGB. Output: 37 x (x, y, score, dx, dy) in crop pixels. CC-BY-NC 4.0."
 
 for NAME in RTMWWholeBody SpinePose; do
   rm -rf "$OUT/$NAME.mlmodelc"

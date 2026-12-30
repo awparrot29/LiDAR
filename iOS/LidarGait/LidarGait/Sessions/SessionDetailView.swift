@@ -581,6 +581,11 @@ struct DiagnosticsBanner: View {
                     Label(note, systemImage: "hand.raised")
                         .font(.caption)
                 }
+                if let note = Unsteady.note(m) {
+                    Label(note, systemImage: "exclamationmark.triangle")
+                        .font(.callout)
+                        .foregroundStyle(.orange)
+                }
                 DisclosureGroup("Technical details") {
                     LabeledContent("Capture rate") { Text(String(format: "%.1f fps", m.frameRate)) }
                     LabeledContent("Dropped by encoder") { Text("\(m.droppedFrames)") }

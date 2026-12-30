@@ -157,7 +157,11 @@ struct FrameGeometry {
                patch: Int = 2, preferring hint: Float? = nil,
                background: BackgroundModel? = nil,
                relocated: inout Bool) -> Float? {
-        var (px, py) = pixel(for: point)
+        // The pixel the point lies in, and where in it (from its centre).
+        let ux = Float(point.x) * Float(width) - 0.5, uy = Float(point.y) * Float(height) - 0.5
+        var px = Swift.min(Swift.max(Int(ux.rounded()), 0), width - 1)
+        var py = Swift.min(Swift.max(Int(uy.rounded()), 0), height - 1)
+        var fx = Swift.min(Swift.max(ux - Float(px), -0.5), 0.5), fy = Swift.min(Swift.max(uy - Float(py), -0.5), 0.5)
 
         // If the predicted pixel is on the room rather than on the subject,
         // go and find the subject. The empty-scene capture tells us exactly
@@ -166,11 +170,12 @@ struct FrameGeometry {
            let better = nearestForeground(x: px, y: py, depth: depth, background: background) {
             px = better.x
             py = better.y
+            fx = 0; fy = 0
             relocated = true
         }
 
-        func gather(requireConfidence: Bool) -> [UInt16] {
-            var out: [UInt16] = []
+        func gather(requireConfidence: Bool) -> [Sample] {
+            var out: [Sample] = []
             out.reserveCapacity((patch * 2 + 1) * (patch * 2 + 1))
             for dy in -patch...patch {
                 for dx in -patch...patch {
@@ -180,7 +185,7 @@ struct FrameGeometry {
                     guard i < depth.count, depth[i] > 0 else { continue }
                     if requireConfidence, let confidence, i < confidence.count,
                        confidence[i] == 0 { continue }
-                    out.append(depth[i])
+                    out.append(Sample(dx: Float(dx), dy: Float(dy), mm: depth[i]))
                 }
             }
             return out
@@ -192,14 +197,14 @@ struct FrameGeometry {
         if samples.isEmpty { samples = gather(requireConfidence: false) }
         guard !samples.isEmpty else { return nil }
 
-        samples.sort()
+        samples.sort { $0.mm < $1.mm }
 
         // Split at gaps: consecutive sorted samples further apart than the
         // threshold belong to different surfaces.
-        var clusters: [[UInt16]] = []
-        var current: [UInt16] = [samples[0]]
+        var clusters: [[Sample]] = []
+        var current: [Sample] = [samples[0]]
         for value in samples.dropFirst() {
-            if Int(value) - Int(current[current.count - 1]) > Self.clusterGapMM {
+            if Int(value.mm) - Int(current[current.count - 1].mm) > Self.clusterGapMM {
                 clusters.append(current)
                 current = [value]
             } else {
@@ -213,9 +218,9 @@ struct FrameGeometry {
         let supported = clusters.filter { $0.count >= minimumSupport }
         let candidates = supported.isEmpty ? clusters : supported
 
-        func median(_ values: [UInt16]) -> Float { Float(values[values.count / 2]) }
+        func median(_ values: [Sample]) -> Float { Float(values[values.count / 2].mm) }
 
-        let chosen: [UInt16]
+        let chosen: [Sample]
         if let hint, hint > 0 {
             let hintMM = hint * 1000
             chosen = candidates.min {
@@ -225,7 +230,34 @@ struct FrameGeometry {
             // Sorted ascending, so the first cluster is the nearest surface.
             chosen = candidates[0]
         }
-        return median(chosen) / 1000
+        return Self.surface(chosen, x: fx, y: fy) / 1000
+    }
+
+    /// One depth reading near a landmark, by its offset in pixels.
+    struct Sample { var dx: Float; var dy: Float; var mm: UInt16 }
+
+    /// The depth (mm) of the flat surface through the samples, at the
+    /// landmark's exact position. A sleeve or trouser leg slopes 60 mm across
+    /// the patch, so the median jumped by up to 35 mm when the landmark moved
+    /// half a pixel: a still elbow seemed to tremble by 5 mm
+    /// (2026-12-30_10-59-38). Across neighbouring pixels of one frame only;
+    /// nothing is averaged over time, so real tremor is untouched.
+    /// - Parameter sorted: one cluster's samples, nearest first.
+    static func surface(_ sorted: [Sample], x: Float, y: Float) -> Float {
+        // Within 80 mm of the near side: past that is another surface that
+        // happens to join up with this one.
+        let near = Int(sorted[Swift.min(sorted.count - 1, sorted.count / 10)].mm)
+        let kept = sorted.filter { Int($0.mm) <= near + 80 }
+        guard kept.count >= 3, let lo = kept.first?.mm, let hi = kept.last?.mm else { return Float(sorted[sorted.count / 2].mm) }
+        var m = simd_float3x3(0), v = SIMD3<Float>(repeating: 0)
+        for s in kept {
+            let p = SIMD3<Float>(1, s.dx - x, s.dy - y)
+            let w = exp(-(p.y * p.y + p.z * p.z) / 8)
+            m += simd_float3x3(columns: (p * (w * p.x), p * (w * p.y), p * (w * p.z)))
+            v += p * (w * Float(Int(s.mm) - near))
+        }
+        m[1][1] += 0.3; m[2][2] += 0.3   // a level surface when the slope can't be told
+        return Swift.min(Swift.max((m.inverse * v).x + Float(near), Float(lo)), Float(hi))
     }
 
 

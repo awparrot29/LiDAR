@@ -4,8 +4,12 @@ rtmw-dw-x-l 256x192, ONNX) to Core ML for the iPhone app's foot tests.
 The Core ML model takes the 192x256 crop as raw 0-255 RGB pixel values
 (1x3x256x192, float32), normalises it inside with rtmlib's mean/std, and
 returns for each of the 133 COCO-WholeBody keypoints (x, y, score): the SimCC
-peaks in crop pixels (already divided by the split ratio 2) and rtmlib's
-score 0.5*(peak x + peak y).
+peaks in crop pixels (already divided by the split ratio 2), rtmlib's score
+0.5*(peak x + peak y), and (dx, dy): how far the true top of the curve lies
+from its highest step. rtmlib keeps only the highest step, 3-4 video pixels
+wide on a seated person, so a still wrist flickered between steps; the
+weighted mean of the curve around the peak cut that wobble from 1.7 to 0.4
+pixels (2026-12-30_10-59-38) and left a 3 Hz shake its full size.
 
 Half precision (109 MB): on the sample walk its points match the ONNX model
 to the pixel at the median, and by at most one or two of the model's own
@@ -41,7 +45,14 @@ class Wrapped(torch.nn.Module):
         sx, sy = self.net((pixels - self.mean) / self.std)
         mx, ix = sx.max(dim=2)
         my, iy = sy.max(dim=2)
-        return torch.stack([ix.float() / 2, iy.float() / 2, 0.5 * (mx + my)], dim=2)  # (1, 133, 3)
+        return torch.stack([ix.float() / 2, iy.float() / 2, 0.5 * (mx + my),
+                            self.offset(sx, ix), self.offset(sy, iy)], dim=2)  # (1, 133, 5)
+    def offset(self, s, i):
+        # Relative to the peak: half precision is too coarse at 384.
+        away = torch.arange(s.shape[2]).float().view(1, 1, -1) - i.float().unsqueeze(2)
+        w = torch.relu(s) * (away.abs() <= 20).float()
+        w = w * w; w = w * w
+        return (w * away).sum(2) / w.sum(2).clamp(min=1e-3) / 2
 
 model = Wrapped(net).eval()
 with torch.no_grad():
@@ -52,6 +63,6 @@ ml = ct.convert(traced, inputs=[ct.TensorType(name="pixels", shape=(1, 3, 256, 1
                 compute_precision=ct.precision.FLOAT16)
 ml.short_description = sys.argv[3] if len(sys.argv) > 3 else (
     "RTMW whole-body (rtmw-dw-x-l 256x192, the LiDAR web app's rtmlib 'balanced'). "
-    "Input: 192x256 crop, raw 0-255 RGB. Output: 133 x (x, y, score) in crop pixels.")
+    "Input: 192x256 crop, raw 0-255 RGB. Output: 133 x (x, y, score, dx, dy) in crop pixels.")
 ml.save(dst)
 print("saved", dst)

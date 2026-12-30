@@ -50,6 +50,7 @@ final class SessionProcessor {
     private(set) var relocatedSamples = 0
     private(set) var prunedJointCount = 0
     private(set) var prunedJointsByName: [String: Int] = [:]
+    private var unsteadyJoints: [String]?
     /// Capture check: share of depth pixels the sensor marked usable
     /// (depth > 0 and confidence > 0) across the recording. Nil when the
     /// recording has no confidence data to judge by.
@@ -82,6 +83,7 @@ final class SessionProcessor {
         manifest.prunedJoints = prunedJointCount
         manifest.relocatedSamples = relocatedSamples
         manifest.prunedJointsByName = prunedJointsByName
+        manifest.unsteadyJoints = unsteadyJoints
         manifest.confidenceUsable = confidenceUsable
         manifest.captureWarning = Self.captureWarning(confidenceUsable: confidenceUsable)
         if let outcome = geometryOutcome {
@@ -188,11 +190,26 @@ final class SessionProcessor {
         let range = manifest.processedRange
 
         // 1. Pose over the recorded video.
-        let observations = try await detectPose(session: session,
+        var observations = try await detectPose(session: session,
                                                 frameCount: manifest.frameCount,
                                                 range: range,
                                                 orientation: orientation,
                                                 onProgress: onProgress)
+
+        // 1b. The joints themselves from RTMW when it is in the app: with part
+        // of the body out of the picture its points moved 5-15 mm where
+        // Apple's detector moved 30-70, and it says when a joint isn't there.
+        if WholeBodyPose.isInstalled(.rtmw) {
+            let finder = KeypointProcessor(profile: FootProfile.body)
+            let found = try await finder.detect(session: session, frameCount: manifest.frameCount, range: range,
+                                                orientation: orientation, profile: finder.profile) {
+                if case .pose(let frame, let total) = $0 { onProgress(.pose(frame: frame, of: total)) }
+            }
+            observations = PoseExtractor.replacing(observations, with: found)
+            // Joints out of view are left out rather than guessed, so a
+            // cropped body has fewer; the size checks still apply to it.
+            validator.minJoints = 5
+        }
 
         // 2. Work out how the depth buffer actually lines up with Vision's
         // landmarks. Measured, not assumed: the reasoned-out rotation was
@@ -336,6 +353,9 @@ final class SessionProcessor {
         prunedJointsByName = Dictionary(uniqueKeysWithValues:
             prunedJoints.map { ($0.key.csvName, $0.value) })
         let frameCount = range.count
+        if manifest.test == .restTremor {
+            unsteadyJoints = Joint.allCases.filter { (Unsteady.flickerMM(positions[$0] ?? []) ?? 0) > Unsteady.limit }.map(\.csvName)
+        }
 
         // 3. Angles and detrended z.
         var angles: [Joint: [Float]] = [:]
