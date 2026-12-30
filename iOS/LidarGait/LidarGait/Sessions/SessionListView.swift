@@ -6,6 +6,7 @@ import SwiftUI
 @available(iOS 17.0, *)
 struct SessionListView: View {
     @EnvironmentObject private var store: SessionStore
+    @State private var toDelete: Session?
 
     var body: some View {
         Group {
@@ -13,7 +14,7 @@ struct SessionListView: View {
                 ContentUnavailableView(
                     "No recordings yet",
                     systemImage: "figure.walk",
-                    description: Text("Record a walk on the Record tab. Joints are extracted when you stop.")
+                    description: Text("Choose a test on the Record tab and record it. It will show up here.")
                 )
             } else {
                 List {
@@ -21,12 +22,20 @@ struct SessionListView: View {
                         NavigationLink(value: session) {
                             row(session)
                         }
+                        .deleteDisabled(store.processingID == session.id)
                     }
                     .onDelete { offsets in
-                        offsets.map { store.sessions[$0] }.forEach(store.delete)
+                        toDelete = offsets.first.map { store.sessions[$0] }
                     }
                 }
             }
+        }
+        .alert("Delete this recording?", isPresented: Binding(
+            get: { toDelete != nil }, set: { if !$0 { toDelete = nil } }), presenting: toDelete) { session in
+            Button("Delete", role: .destructive) { store.delete(session) }
+            Button("Cancel", role: .cancel) {}
+        } message: { session in
+            Text("\(session.test.label), \(session.startedAt.formatted(date: .abbreviated, time: .shortened)). The video and all its measurements are removed. This can't be undone.")
         }
         .navigationTitle("Sessions")
         .navigationDestination(for: Session.self) { SessionDetailView(session: $0) }
@@ -36,30 +45,29 @@ struct SessionListView: View {
 
     private func row(_ session: Session) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(session.startedAt.formatted(date: .abbreviated, time: .shortened))
+            Text(session.testChosen ? session.test.label : "Test not chosen yet")
                 .font(.headline)
-            Text(session.testChosen ? session.test.label : "Test chosen when processed")
+            Text(session.startedAt.formatted(date: .abbreviated, time: .shortened))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             HStack(spacing: 10) {
-                Label(String(format: "%.1fs", session.duration), systemImage: "clock")
-                Label("\(session.frameCount)", systemImage: "square.stack.3d.down.right")
+                Label(String(format: "%.0f s", session.duration), systemImage: "clock")
                 if session.captureWarning != nil {
-                    Label("check depth", systemImage: "exclamationmark.triangle.fill")
+                    Label("record again", systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
                 }
                 if session.isEmpty {
-                    Label("no joints", systemImage: "exclamationmark.octagon.fill")
+                    Label("nothing found", systemImage: "exclamationmark.octagon.fill")
                         .foregroundStyle(.red)
                 } else if session.isProcessed && !session.resolvedFramesKnown {
                     Label("older recording", systemImage: "clock.arrow.circlepath")
                 } else if session.isProcessed {
-                    Label("\(session.resolvedFrames) tracked", systemImage: "checkmark.seal.fill")
+                    Label("measured", systemImage: "checkmark.seal.fill")
                         .foregroundStyle(.green)
                 } else if store.processingID == session.id {
                     Label("processing…", systemImage: "gearshape.2").foregroundStyle(.blue)
                 } else {
-                    Label("not processed: open to process", systemImage: "exclamationmark.triangle")
+                    Label("not measured yet: open it", systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.orange)
                 }
             }

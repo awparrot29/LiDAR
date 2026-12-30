@@ -25,6 +25,25 @@ struct SessionDetailView: View {
     /// The last test used, the default for a recording with none chosen yet.
     @AppStorage("testID") private var lastTestID: String = MDSTest.gait.rawValue
     @State private var showCrop = false
+    @State private var page: Page = .video
+
+    enum Page: String, Identifiable {
+        case video = "Video", figure = "Figure", charts = "Charts", details = "Details"
+        var id: String { rawValue }
+    }
+
+    /// Video and details are there even when nothing was measured: seeing the
+    /// video is how you tell a framing problem from a processing one.
+    private var pages: [Page] { figureSeries == nil ? [.video, .details] : [.video, .figure, .charts, .details] }
+
+    @ViewBuilder private var pageView: some View {
+        switch (page, figureSeries) {
+        case (.figure, let figure?): SkeletonPlaybackView(session: current, series: figure)
+        case (.charts, let figure?): MeasurementChartsView(session: current, figure: figure, gait: series)
+        case (.details, _):          DiagnosticsView(session: current)
+        default:                     VideoTab(session: current)
+        }
+    }
 
     /// The store's current copy: it changes once a "Process recording" run
     /// finishes, while `session` is the snapshot this screen was opened with.
@@ -32,41 +51,27 @@ struct SessionDetailView: View {
 
     var body: some View {
         Group {
-            if let figureSeries {
-                TabView {
-                    VideoTab(session: current)
-                        .tabItem { Label("Video", systemImage: "play.rectangle") }
-                    SkeletonPlaybackView(session: current, series: figureSeries)
-                        .tabItem {
-                            current.test.isHand ? Label("Hand figure", systemImage: "hand.raised")
-                                : current.test.isSpine ? Label("Spine figure", systemImage: "figure.stand")
-                                : current.test.isFoot ? Label("Feet figure", systemImage: "shoeprints.fill")
-                                : Label("Stick figure", systemImage: "figure.walk")
-                        }
-                    MeasurementChartsView(session: current, figure: figureSeries, gait: series)
-                        .tabItem { Label("Charts", systemImage: "chart.xyaxis.line") }
-                    // Always there, not only when loading fails: a recording
-                    // with zero tracked frames opens to an empty stick figure,
-                    // and this is where it says why (and the capture check).
-                    DiagnosticsView(session: current)
-                        .tabItem { Label("Diagnosis", systemImage: "stethoscope") }
-                }
-            } else if loadFailed {
-                // The video is still worth showing: when the joint pass comes
-                // out empty the recording itself is usually fine, and seeing
-                // it is how you tell a framing problem from a code problem.
-                TabView {
-                    VideoTab(session: session)
-                        .tabItem { Label("Video", systemImage: "play.rectangle") }
-                    DiagnosticsView(session: session)
-                        .tabItem { Label("Diagnosis", systemImage: "stethoscope") }
+            if figureSeries != nil || loadFailed {
+                VStack(spacing: 0) {
+                    // A switch at the top, not a second tab bar: that sat
+                    // underneath the app's own and was half covered by it.
+                    Picker("Show", selection: $page) {
+                        ForEach(pages) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal)
+                    .padding(.vertical, 8)
+                    pageView
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             } else {
                 ProgressView("Loading…")
             }
         }
+        // Rebuilt after processing again: the figure may be another test's.
+        .id(current.processedAt)
         .safeAreaInset(edge: .bottom) {
-            if !current.isProcessed { processPanel }
+            if !current.isProcessed || store.processingID == session.id { processPanel }
         }
         .sheet(isPresented: $showCrop) {
             EditRecordingView(session: current,
@@ -103,7 +108,7 @@ struct SessionDetailView: View {
                     .background(.orange)
             }
         }
-        .navigationTitle("\(current.testChosen ? current.test.rawValue : "New") · \(session.startedAt.formatted(date: .abbreviated, time: .shortened))")
+        .navigationTitle(current.testChosen ? current.test.label.replacingOccurrences(of: "\(current.test.rawValue) · ", with: "") : "New recording")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -114,6 +119,14 @@ struct SessionDetailView: View {
                         Label("Download CSVs", systemImage: "tablecells")
                     }
                     .disabled(!current.isProcessed)
+
+                    // For the wrong test, crop or rotation chosen the first time.
+                    Button {
+                        showCrop = true
+                    } label: {
+                        Label("Change test or crop", systemImage: "slider.horizontal.below.rectangle")
+                    }
+                    .disabled(!current.isProcessed || store.processingID != nil || !DepthArchive.canProcess(current))
 
                     Button {
                         showShare = true
@@ -128,6 +141,7 @@ struct SessionDetailView: View {
                     } label: {
                         Label("Delete recording", systemImage: "trash")
                     }
+                    .disabled(store.processingID == session.id)
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
@@ -148,7 +162,7 @@ struct SessionDetailView: View {
         } message: {
             Text("The video, depth maps and CSVs are all removed. This can't be undone.")
         }
-        .alert("Export failed", isPresented: .constant(exportFailed != nil)) {
+        .alert("Export failed", isPresented: Binding(get: { exportFailed != nil }, set: { if !$0 { exportFailed = nil } })) {
             Button("OK") { exportFailed = nil }
         } message: {
             Text(exportFailed ?? "")
@@ -183,13 +197,13 @@ struct SessionDetailView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
-                Text("This recording hasn't been processed yet, so there are no joints or CSVs.")
+                Text("This recording hasn't been measured yet.")
                     .font(.callout)
                     .multilineTextAlignment(.center)
                 Button {
                     showCrop = true
                 } label: {
-                    Label("Edit & process", systemImage: "slider.horizontal.below.rectangle")
+                    Label("Check and process", systemImage: "slider.horizontal.below.rectangle")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
@@ -289,7 +303,7 @@ struct MeasurementChartsView: View {
                 }
 
                 Text("Distance from the camera").font(.headline)
-                Text("How far each point is from the phone over time (the web app's Z distance graphs).")
+                Text("How far each point is from the phone over time.")
                     .font(.caption).foregroundStyle(.secondary)
                 ForEach(figure.traces, id: \.self) { k in
                     chart(component(k, 2), title: Self.title(figure.names[k]), unit: "Metres", color: .blue)
@@ -430,15 +444,12 @@ struct VideoTab: View {
                 VStack(spacing: 0) {
                     VideoPlayer(player: player)
                     HStack {
-                        Text(String(format: "rotated %.0f°", degrees))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
                         Spacer()
                         Button {
                             extraQuarterTurns += 1
                             rebuild()
                         } label: {
-                            Label("Rotate", systemImage: "rotate.right")
+                            Label("Turn video", systemImage: "rotate.right")
                         }
                         .font(.caption)
                     }
@@ -545,46 +556,22 @@ struct DiagnosticsBanner: View {
         Section {
             if let m = manifest {
                 LabeledContent("Test") { Text(m.testID == nil && m.processedAt == nil ? "Not chosen yet" : m.test.label) }
+                LabeledContent("Recorded") { Text(m.startedAt.formatted(date: .abbreviated, time: .shortened)) }
                 LabeledContent("Usable depth") {
                     Text(m.confidenceUsable.map { String(format: "%.0f%%", $0 * 100) } ?? "not checked")
                         .foregroundStyle(m.captureWarning != nil ? Color.orange : Color.primary)
                 }
-                LabeledContent("Frames recorded") { Text("\(m.frameCount)") }
-                LabeledContent("Part processed") {
+                LabeledContent("Frames tracked") {
+                    Text("\(m.resolvedFrames) of \(m.processedRange.count)")
+                        .foregroundStyle(m.resolvedFrames == 0 ? .red : .primary)
+                }
+                LabeledContent("Part measured") {
                     let r = m.processedRange, fps = Swift.max(m.frameRate, 1)
                     Text(r.count == m.frameCount
                          ? "whole recording"
                          : String(format: "%.1f–%.1f s of %.1f s", Double(r.lowerBound) / fps,
                                   Double(r.upperBound) / fps, Double(m.frameCount) / fps))
                 }
-                LabeledContent("Capture rate") { Text(String(format: "%.1f fps", m.frameRate)) }
-                LabeledContent("Dropped by encoder") { Text("\(m.droppedFrames)") }
-                LabeledContent("Frames tracked") {
-                    Text("\(m.resolvedFrames)")
-                        .foregroundStyle(m.resolvedFrames == 0 ? .red : .primary)
-                }
-                LabeledContent("Depth alignment") {
-                    Text(m.depthMappingUsedFallback
-                         ? "fallback (\(m.depthMapping.rawValue))"
-                         : m.depthMapping.rawValue)
-                        .foregroundStyle(m.depthMappingUsedFallback ? .orange : .primary)
-                }
-                LabeledContent("Impossible samples dropped") {
-                    Text("\(m.impossibleSamples)")
-                }
-                LabeledContent("Samples snapped onto subject") {
-                    Text("\(m.relocatedSamples)")
-                }
-                LabeledContent("Joints pruned (frame kept)") {
-                    Text("\(m.prunedJoints)")
-                }
-                LabeledContent("Gaps written as NaN") {
-                    Text("\(m.gapSamples)")
-                }
-                LabeledContent("Alignment fit") {
-                    Text(String(format: "%.0f%% plausible", m.depthMappingPlausibility * 100))
-                }
-
                 ForEach(m.rejectionSummary.filter { !HandLabel.isLabelCount($0.key) }
                             .sorted { $0.value > $1.value }, id: \.key) { kind, count in
                     LabeledContent(kind.capitalized) { Text("\(count) frames") }
@@ -594,11 +581,27 @@ struct DiagnosticsBanner: View {
                     Label(note, systemImage: "hand.raised")
                         .font(.caption)
                 }
+                DisclosureGroup("Technical details") {
+                    LabeledContent("Capture rate") { Text(String(format: "%.1f fps", m.frameRate)) }
+                    LabeledContent("Dropped by encoder") { Text("\(m.droppedFrames)") }
+                    LabeledContent("Depth alignment") {
+                        Text(m.depthMappingUsedFallback ? "fallback (\(m.depthMapping.rawValue))" : m.depthMapping.rawValue)
+                            .foregroundStyle(m.depthMappingUsedFallback ? .orange : .primary)
+                    }
+                    // Only the whole-body tests measure these.
+                    if !m.test.isHand && !m.test.usesKeypointModel {
+                        LabeledContent("Alignment fit") { Text(String(format: "%.0f%% plausible", m.depthMappingPlausibility * 100)) }
+                        LabeledContent("Impossible samples dropped") { Text("\(m.impossibleSamples)") }
+                        LabeledContent("Samples snapped onto subject") { Text("\(m.relocatedSamples)") }
+                    }
+                    LabeledContent("Points dropped (frame kept)") { Text("\(m.prunedJoints)") }
+                    LabeledContent("Gaps written as NaN") { Text("\(m.gapSamples)") }
+                }
             } else {
                 Text("No manifest for this recording.")
             }
         } header: {
-            Text(session.isEmpty ? "Nothing was tracked" : "Recording diagnostics")
+            Text(session.isEmpty ? "Nothing was tracked" : "About this recording")
         } footer: {
             Text(footerText)
         }
@@ -611,6 +614,6 @@ struct DiagnosticsBanner: View {
         if m.depthMappingUsedFallback {
             return "The depth alignment step couldn't find a rotation that produced a human-sized subject, so nothing passed the plausibility checks. The raw capture is intact — the video and depth maps are still here, so this recording can be re-run once the alignment is fixed."
         }
-        return "Every frame was rejected. The most common reason is listed above; check the subject range setting and that the walk stayed within it."
+        return m.processedAt == nil ? "" : "Every frame was rejected. The most common reason is listed above. Check in the video that the \(m.test.subject) stayed in view and that the right test was chosen (the ··· menu can change it). Otherwise record the test again."
     }
 }

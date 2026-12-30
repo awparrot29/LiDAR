@@ -1,6 +1,7 @@
 import Foundation
 import Combine
 import UIKit
+import ImageIO
 
 /// Owns `Documents/sessions/` — enumeration, manifests, deletion.
 ///
@@ -37,9 +38,7 @@ final class SessionStore: ObservableObject {
         -> (manifest: SessionManifest, outcome: GeometryResolver.Outcome?) {
         guard processingID == nil else { throw SessionProcessor.ProcessError.alreadyProcessing }
         guard var manifest = Self.manifest(at: session.url) else { throw SessionProcessor.ProcessError.noManifest }
-        guard FileManager.default.fileExists(atPath: session.depthBinURL.path) else {
-            throw SessionProcessor.ProcessError.depthUnavailable
-        }
+        guard DepthArchive.canProcess(session) else { throw SessionProcessor.ProcessError.depthUnavailable }
         if let test { manifest.testID = test.rawValue }
         if let crop {
             // The whole recording is stored as no crop.
@@ -48,7 +47,10 @@ final class SessionStore: ObservableObject {
             manifest.trimEnd = whole ? nil : crop.upperBound
         }
         if let rotation { manifest.rotationQuarterTurns = (((rotation % 4) + 4) % 4) == 0 ? nil : ((rotation % 4) + 4) % 4 }
-        if test != nil || crop != nil || rotation != nil { try Self.write(manifest, to: session.url) }
+        // Processing again keeps the first results' settings until it has
+        // worked, so a failure leaves the recording as it was.
+        let again = manifest.processedAt != nil
+        if !again, test != nil || crop != nil || rotation != nil { try Self.write(manifest, to: session.url) }
 
         processingID = session.id
         processingMessage = "Starting…"
@@ -63,8 +65,19 @@ final class SessionStore: ObservableObject {
             processingMessage = ""
             UIApplication.shared.isIdleTimerDisabled = false
             if backgroundTask != .invalid { UIApplication.shared.endBackgroundTask(backgroundTask) }
+            // Rebuilt from the PNGs, so not worth their space if it failed
+            // (after a success processing has already deleted them).
+            if again, DepthArchive.hasPictures(session) {
+                try? FileManager.default.removeItem(at: session.depthBinURL)
+                try? FileManager.default.removeItem(at: session.confidenceBinURL)
+            }
             reload()
         }
+
+        // Processing again: the fast depth files were deleted the first time.
+        try await Task.detached { [manifest] in
+            try DepthArchive.restoreIfNeeded(session, manifest: manifest)
+        }.value
 
         if case .notOnPhone(let why) = manifest.test.kind {
             throw SessionProcessor.ProcessError.notOnPhone(why)
@@ -82,6 +95,7 @@ final class SessionStore: ObservableObject {
             }
             hands.record(into: &manifest)
             try Self.write(manifest, to: session.url)
+            Self.removeOtherTests(session, keep: manifest.test)
             return (manifest, nil)
         }
 
@@ -99,6 +113,7 @@ final class SessionStore: ObservableObject {
             }
             keypoints.record(&manifest)
             try Self.write(manifest, to: session.url)
+            Self.removeOtherTests(session, keep: manifest.test)
             return (manifest, nil)
         }
 
@@ -115,7 +130,22 @@ final class SessionStore: ObservableObject {
         }
         processor.record(into: &manifest)
         try Self.write(manifest, to: session.url)
+        Self.removeOtherTests(session, keep: manifest.test)
         return (manifest, processor.geometryOutcome)
+    }
+
+    /// After processing again as another test: the first test's files would
+    /// otherwise be exported alongside the new ones.
+    nonisolated static func removeOtherTests(_ session: Session, keep test: MDSTest) {
+        let fm = FileManager.default
+        for file in (try? fm.contentsOfDirectory(at: session.dataDir, includingPropertiesForKeys: nil)) ?? []
+        where file.pathExtension == "csv" && !file.lastPathComponent.hasPrefix(test.rawValue + "_") {
+            try? fm.removeItem(at: file)
+        }
+        if test.isHand || test.usesKeypointModel {
+            try? fm.removeItem(at: session.jointsURL)
+            try? fm.removeItem(at: session.url.appendingPathComponent("vision_joints.csv"))
+        }
     }
 
     init() {
@@ -185,6 +215,73 @@ final class SessionStore: ObservableObject {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd_HH-mm-ss"
         return root.appendingPathComponent(f.string(from: now), isDirectory: true)
+    }
+}
+
+/// The depth of a finished recording. Processing reads depth.bin and
+/// confidence.bin and then deletes them (they are the bulk of a recording);
+/// the same readings stay as one PNG per frame, from which they are rebuilt.
+enum DepthArchive {
+    enum ArchiveError: LocalizedError {
+        case unreadable(Int)
+        var errorDescription: String? {
+            if case .unreadable(let i) = self { return "The depth picture for frame \(i) is missing or damaged, so this recording can't be processed again." }
+            return nil
+        }
+    }
+
+    static func canProcess(_ session: Session) -> Bool {
+        let fm = FileManager.default
+        return fm.fileExists(atPath: session.depthBinURL.path)
+            || hasPictures(session)
+    }
+
+    static func hasPictures(_ session: Session) -> Bool {
+        FileManager.default.fileExists(atPath: session.url.appendingPathComponent("depth/000000.png").path)
+    }
+
+    static func restoreIfNeeded(_ session: Session, manifest: SessionManifest) throws {
+        let fm = FileManager.default
+        guard !fm.fileExists(atPath: session.depthBinURL.path) else { return }
+        // Under other names until complete, so a half-written file is never read.
+        for (folder, bytes, target) in [("confidence", 1, session.confidenceBinURL), ("depth", 2, session.depthBinURL)] {
+            let part = target.appendingPathExtension("part")
+            fm.createFile(atPath: part.path, contents: nil)
+            let out = try FileHandle(forWritingTo: part)
+            defer { try? out.close() }
+            for i in 0..<manifest.frameCount {
+                let url = session.url.appendingPathComponent(folder).appendingPathComponent(String(format: "%06d.png", i))
+                guard let data = autoreleasepool(invoking: {
+                    gray(url, width: manifest.depthWidth, height: manifest.depthHeight, bytesPerSample: bytes)
+                }) else {
+                    try? fm.removeItem(at: part)
+                    throw ArchiveError.unreadable(i)
+                }
+                try out.write(contentsOf: data)
+            }
+            try? fm.removeItem(at: target)
+            try fm.moveItem(at: part, to: target)
+        }
+    }
+
+    /// The stored samples exactly, 16-bit ones in this machine's byte order.
+    static func gray(_ url: URL, width: Int, height: Int, bytesPerSample: Int) -> Data? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              image.width == width, image.height == height,
+              image.bitsPerPixel == bytesPerSample * 8,
+              let raw = image.dataProvider?.data as Data? else { return nil }
+        let row = width * bytesPerSample
+        guard raw.count >= image.bytesPerRow * (height - 1) + row else { return nil }
+        var out = Data(capacity: row * height)
+        for y in 0..<height { out.append(raw[(raw.startIndex + y * image.bytesPerRow)..<(raw.startIndex + y * image.bytesPerRow + row)]) }
+        if bytesPerSample == 2, image.bitmapInfo.intersection(.byteOrderMask) != .byteOrder16Little {
+            out.withUnsafeMutableBytes { p in
+                let s = p.bindMemory(to: UInt16.self)
+                for i in s.indices { s[i] = s[i].byteSwapped }
+            }
+        }
+        return out
     }
 }
 

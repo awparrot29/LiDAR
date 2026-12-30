@@ -29,7 +29,7 @@ struct CalibrationView: View {
     @State private var captured: Float?
 
     private var trueDistance: Float? {
-        guard let v = Float(trueDistanceText), v > 0.1, v < 10 else { return nil }
+        guard let v = Float(trueDistanceText.replacingOccurrences(of: ",", with: ".")), v > 0.1, v < 10 else { return nil }
         return v
     }
 
@@ -37,6 +37,11 @@ struct CalibrationView: View {
         guard let captured, captured > 0, let trueDistance else { return nil }
         return Double(trueDistance / captured)
     }
+
+    /// Apple's LiDAR is right to within a few centimetres, so a correction
+    /// beyond 10% means a mistyped or mismeasured distance, and applying it
+    /// would make every later measurement wrong.
+    private var believable: Bool { proposedScale.map { (0.9...1.1).contains($0) } ?? false }
 
     var body: some View {
         NavigationStack {
@@ -60,7 +65,7 @@ struct CalibrationView: View {
                 } header: {
                     Text("Measure")
                 } footer: {
-                    Text("Stand the phone facing a flat wall, square on, roughly a metre away. Measure that gap with a tape, type it in, then capture. The reading in the HUD is the median of a small patch at the centre of the frame.")
+                    Text("Optional: the LiDAR is accurate without this. Stand the phone facing a flat wall, square on, roughly a metre away. Measure that gap with a tape, type it in, then capture. The reading is taken at the middle of the picture.")
                 }
 
                 Section {
@@ -103,12 +108,20 @@ struct CalibrationView: View {
                     Text("Anything the detector finds further away than this is treated as background. Set it just past where the walk ends — the tighter it is, the less chance of picking up a figure across the room. Detections are also rejected when they aren't human-sized, so a patient who stops walking is still tracked.")
                 }
 
+                if proposedScale != nil, !believable {
+                    Section {
+                        Label("The phone and the tape measure disagree by more than 10%, which means one of them was measured wrong. Check the distance and that the phone faces a flat wall, then capture again.",
+                              systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                    }
+                }
+
                 Section {
                     Button("Apply calibration") {
                         if let proposedScale { depthScale = proposedScale }
                         dismiss()
                     }
-                    .disabled(proposedScale == nil)
+                    .disabled(!believable)
 
                     Button("Reset to uncalibrated", role: .destructive) {
                         depthScale = 1.0
@@ -123,6 +136,7 @@ struct CalibrationView: View {
             }
             .navigationTitle("Depth calibration")
             .navigationBarTitleDisplayMode(.inline)
+            .scrollDismissesKeyboard(.interactively)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Close") { dismiss() }

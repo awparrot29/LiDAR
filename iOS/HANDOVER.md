@@ -46,8 +46,10 @@ actually exists and what needs your decision.
   the subject, so a hand gets centimetre ticks), charts as angles.py draws them
   (a summary of each angle's range, every angle over time, Z distance of the
   profile's *_TRACES points, plus any point along any axis; gait also gets
-  detrended depth) and a Diagnosis page (frames tracked, usable depth, why
+  detrended depth) and a Details page (frames tracked, usable depth, why
   frames were rejected).
+- Leaving the app or an interruption while recording saves the part up to then;
+  auto-lock is off during a countdown, a recording and processing.
 - Recordings are Stray Scanner bundles, so the web app can process them too.
 
 ## Decisions that are yours
@@ -117,7 +119,7 @@ measure, known distances), and nothing on impaired movement or real tremor.
 
 - Build/install: see `iOS/tools/README.md` and the commands in git history.
   Free developer account: the install expires every 7 days and needs a rebuild.
-- Tests, before any deploy: `iOS/tools/tests/run_tests.sh` (101 checks, seconds)
+- Tests, before any deploy: `iOS/tools/tests/run_tests.sh` (174 checks, seconds)
   and `--regression` (the whole pipeline on the sample walk, ~1.5 min).
 - Run the app's own pipeline on any Stray Scanner recording on a Mac:
   `iOS/tools/stray_to_session.py` + `iOS/tools/mac_runner/run.sh`.
@@ -130,5 +132,5 @@ measure, known distances), and nothing on impaired movement or real tremor.
   crop suggestion) are weaker for sideways recordings.
 - After the switch to the 2D detector, the right hip-to-knee length varied more
   on one August walk (57% -> 74%). Not investigated.
-- A processed recording can't be re-cropped on the phone (raw depth is deleted
-  after processing; the depth PNGs remain, so this is fixable).
+- A processed recording can be processed again (··· > Change test or crop): the
+  raw depth is rebuilt from the depth PNGs (`DepthArchive`), sample for sample.

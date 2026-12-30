@@ -235,6 +235,8 @@ final class FrameWriter {
     func finalize() async throws -> SessionManifest {
         videoInput?.markAsFinished()
         await writer?.finishWriting()
+        // A video that didn't close properly can't be opened again.
+        guard frameCount > 0, let writer, writer.status == .completed else { throw WriterError.videoNotSaved }
 
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             queue.async { [weak self] in
@@ -317,6 +319,7 @@ final class FrameWriter {
     enum WriterError: Error {
         case cannotAddVideoInput
         case pngEncodeFailed
+        case videoNotSaved
     }
 }
 

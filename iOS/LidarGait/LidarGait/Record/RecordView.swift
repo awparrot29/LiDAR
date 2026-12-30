@@ -7,6 +7,7 @@ import AVFoundation
 @available(iOS 17.0, *)
 struct RecordView: View {
     @EnvironmentObject private var store: SessionStore
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var coordinator = ARSessionCoordinator()
 
     /// True between tapping stop and the recording being written to disk;
@@ -31,6 +32,9 @@ struct RecordView: View {
     /// Seconds left before an automatic stop, shown for the last three.
     @State private var endingIn: Int?
     @State private var showTimer = false
+    @State private var cameraDenied = false
+    /// Said on the edit screen when leaving the app cut a recording short.
+    @State private var stoppedEarly = false
     @State private var countdownTask: Task<Void, Never>?
     @State private var autoStopTask: Task<Void, Never>?
 
@@ -43,12 +47,18 @@ struct RecordView: View {
         case later
         case failed(String)
         case notRecorded
+        case notSaved
+        case tooShort
+        case noSpace
         var id: String {
             switch self {
             case .saved(let t, let f, _): return "saved-\(t)-\(f)"
             case .later:                  return "later"
             case .failed(let m):          return "failed-\(m)"
             case .notRecorded:            return "notRecorded"
+            case .notSaved:               return "notSaved"
+            case .tooShort:               return "tooShort"
+            case .noSpace:                return "noSpace"
             }
         }
     }
@@ -63,9 +73,13 @@ struct RecordView: View {
             ARPreviewView(session: coordinator.session)
                 .ignoresSafeArea()
 
-            SkeletonOverlay(points: coordinator.livePose)
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
+            // The live figure looks for a body; on a close-up of a hand it
+            // would only draw nonsense.
+            if !selectedTest.isHand {
+                SkeletonOverlay(points: coordinator.livePose)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+            }
 
             VStack {
                 HStack(alignment: .top) {
@@ -97,25 +111,12 @@ struct RecordView: View {
                     }
                 }
                 Spacer()
+                if let stageText { stageBanner(stageText).padding(.bottom, 8) }
                 testCard
                     .padding(.bottom, 12)
                 controls
             }
             .padding()
-
-            if coordinator.backgroundState.isCapturing {
-                stageBanner("Hold still — capturing the empty room.\nMake sure nobody is in frame.")
-            } else if countdown != nil || endingIn != nil {
-                EmptyView()
-            } else if coordinator.isRecording {
-                stageBanner(autoStop > 0
-                            ? "Recording. It stops by itself after \(autoStop) s, or tap the red button."
-                            : "Recording. Tap the red button again when the test is done.")
-            } else if !coordinator.backgroundState.isReady {
-                stageBanner("Step 1: choose the test below, put the phone where it will stay, aim at the empty room and tap Scan empty room.\nStep 2: have the person get in position, then tap the red button to record.")
-            } else {
-                stageBanner("Ready. Keep the phone where it is, have the person get in position, then tap the red button to record.")
-            }
 
             if let countdown {
                 countdownOverlay(countdown, message: "Get to your starting spot.\nRecording starts when the countdown ends.",
@@ -124,6 +125,8 @@ struct RecordView: View {
                 countdownOverlay(endingIn, message: "Keep going.\nRecording stops when the countdown ends.",
                                  hint: "Tap the button to stop now")
             }
+
+            if cameraDenied { cameraDeniedCard }
 
             if isFinishing {
                 processingOverlay("Saving the recording…")
@@ -137,17 +140,27 @@ struct RecordView: View {
             coordinator.depthMapping = DepthMapping(rawValue: depthMappingRaw) ?? .rotate90CW
             coordinator.start()
             Announcer.shared.prepare()
+            checkCamera()
         }
         .onDisappear {
             countdownTask?.cancel()
             countdown = nil
             coordinator.setTorch(false)
             coordinator.stop()
+            if store.processingID == nil { UIApplication.shared.isIdleTimerDisabled = false }
+        }
+        // The phone stands untouched through a countdown and a recording;
+        // auto-lock would switch the camera off in the middle.
+        .onChange(of: countdown != nil || coordinator.isRecording || coordinator.backgroundState.isCapturing) { _, busy in
+            UIApplication.shared.isIdleTimerDisabled = busy || store.processingID != nil
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { checkCamera() } else { leftApp() }
         }
         .onChange(of: depthScale) { _, new in coordinator.depthScale = Float(new) }
         .onChange(of: maxSubjectDistance) { _, new in coordinator.maxSubjectDistance = Float(new) }
-        // Leaving mid-processing is what used to strand recordings.
-        .toolbar(isBusy ? .hidden : .visible, for: .tabBar)
+        // Leaving mid-recording or mid-processing is what strands recordings.
+        .toolbar(isBusy || coordinator.isRecording || countdown != nil ? .hidden : .visible, for: .tabBar)
         .alert(resultTitle, isPresented: Binding(
             get: { result != nil },
             set: { if !$0 { result = nil } })) {
@@ -158,6 +171,7 @@ struct RecordView: View {
         }
         .sheet(item: $cropSession) { session in
             EditRecordingView(session: session, test: selectedTest,
+                     notice: stoppedEarly ? "Recording stopped early because the app was left or interrupted. The part up to then was saved." : nil,
                      onProcess: { range, rotation, test in
                          cropSession = nil
                          testID = test.rawValue   // start from it next time
@@ -187,56 +201,49 @@ struct RecordView: View {
                     .foregroundStyle(.red)
             }
 
-            if coordinator.isTrackingBody {
-                Label("Body tracked", systemImage: "figure.walk")
-                    .foregroundStyle(.green)
-            } else if let rejection = coordinator.poseRejection {
-                // Naming the reason turns "it isn't working" into something
-                // fixable while the person is still standing there.
-                Label("Ignored: \(rejection.hudDescription)", systemImage: "eye.slash")
-                    .foregroundStyle(.orange)
-            } else {
-                Label("No body in frame", systemImage: "figure.walk.motion")
-                    .foregroundStyle(.yellow)
+            if !selectedTest.isHand {
+                if coordinator.isTrackingBody {
+                    Label("Body in view", systemImage: "figure.walk")
+                        .foregroundStyle(.green)
+                } else if let rejection = coordinator.poseRejection {
+                    // Naming the reason turns "it isn't working" into something
+                    // fixable while the person is still standing there.
+                    Label("Ignored: \(rejection.hudDescription)", systemImage: "eye.slash")
+                        .foregroundStyle(.orange)
+                } else {
+                    Label("No body in view", systemImage: "figure.walk.motion")
+                        .foregroundStyle(.yellow)
+                }
             }
 
             if coordinator.isRecording {
-                Text(String(format: "REC  %.1fs  ·  %d frames",
-                            coordinator.elapsed, coordinator.recordedFrames))
+                Text(String(format: "Recording  %.1f s", coordinator.elapsed))
                     .foregroundStyle(.red)
                     .fontWeight(.semibold)
             }
 
-            Text(String(format: "depth %.2f / %.2f / %.2f m",
-                        coordinator.depthMin, coordinator.depthMax, coordinator.depthMean))
-                .font(.system(.caption, design: .monospaced))
-
-            switch coordinator.backgroundState {
-            case .none:
-                Label("No background captured", systemImage: "square.dashed")
-                    .foregroundStyle(.secondary)
-            case .capturing(let progress):
-                Label(String(format: "Capturing background %.0f%%", progress * 100),
-                      systemImage: "square.dashed.inset.filled")
-                    .foregroundStyle(.cyan)
-            case .ready(let frames, let mean):
-                Label(String(format: "Background: %d frames, %.1f m", frames, mean),
-                      systemImage: "checkmark.square.fill")
-                    .foregroundStyle(.green)
+            // For setting the phone at the distance the test asks for.
+            if coordinator.centreDepth.isFinite {
+                Text(String(format: "Middle of picture: %.2f m away", coordinator.centreDepth))
+                    .monospacedDigit()
             }
 
-            // The reference only describes the room from where the phone
-            // stood. Say so early rather than letting it quietly degrade.
+            if case .capturing(let progress) = coordinator.backgroundState {
+                Label(String(format: "Scanning the room %.0f%%", progress * 100),
+                      systemImage: "square.dashed.inset.filled")
+                    .foregroundStyle(.cyan)
+            }
+
+            // The scan only describes the room from where the phone stood.
+            // Say so early rather than letting it quietly degrade.
             if coordinator.backgroundState.isReady, coordinator.cameraDrift > 0.10 {
-                Label(String(format: "Camera moved %.0f cm — recapture background",
-                             coordinator.cameraDrift * 100),
+                Label(String(format: "Phone moved %.0f cm: scan the room again", coordinator.cameraDrift * 100),
                       systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
             }
 
             if depthScale != 1.0 {
-                Text(String(format: "calibrated x%.4f", depthScale))
-                    .font(.system(.caption2, design: .monospaced))
+                Text(String(format: "Calibrated x%.3f", depthScale))
                     .foregroundStyle(.cyan)
             }
         }
@@ -394,26 +401,62 @@ struct RecordView: View {
                 }
             }
             .disabled(coordinator.isRecording || isBusy || countdown != nil
-                      || coordinator.backgroundState.isCapturing)
-            .opacity(coordinator.isRecording ? 0.3 : 1)
+                      || coordinator.backgroundState.isCapturing || selectedTest.isHand)
+            // Hand tests don't use the scan; the space keeps the record
+            // button in the middle.
+            .opacity(selectedTest.isHand ? 0 : coordinator.isRecording ? 0.3 : 1)
+            .accessibilityHidden(selectedTest.isHand)
         }
     }
 
-    /// Walks the user through capture-then-record without adding a modal
-    /// step: recording still works with no background, it is just less able
-    /// to tell a subject from the room.
-    private func stageBanner(_ text: String) -> some View {
-        VStack {
-            Spacer()
-            Text(text)
-                .font(.caption)
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.white)
-                .padding(10)
-                .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
-                .padding(.bottom, 270)   // clears the record button and the test card above it
+    /// What to do now, in one or two lines above the test.
+    private var stageText: String? {
+        if coordinator.backgroundState.isCapturing { return "Hold still: scanning the empty room.\nMake sure nobody is in view." }
+        if countdown != nil || endingIn != nil || isBusy { return nil }
+        if coordinator.isRecording {
+            return autoStop > 0 ? "Recording. It stops by itself after \(autoStop) s, or tap the red button."
+                                : "Recording. Tap the red button again when the test is done."
         }
-        .allowsHitTesting(false)
+        if selectedTest.isHand {
+            return "Put the phone on its stand and get the whole hand in view, then tap the red button."
+        }
+        if coordinator.backgroundState.isReady {
+            return "Room scanned. Keep the phone where it is, get in position, then tap the red button."
+        }
+        return "Put the phone where it will stay, get in position, then tap the red button.\nOptional: tap Scan empty room first, with nobody in view."
+    }
+
+    private func stageBanner(_ text: String) -> some View {
+        Text(text)
+            .font(.subheadline)
+            .multilineTextAlignment(.center)
+            .foregroundStyle(.white)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(10)
+            .frame(maxWidth: .infinity)
+            .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+            .allowsHitTesting(false)
+    }
+
+    /// Without the camera the screen is just black; say why and how to fix it.
+    private var cameraDeniedCard: some View {
+        VStack(spacing: 14) {
+            Label("The camera is turned off for this app", systemImage: "camera.fill").font(.headline)
+            Text("LidarGait needs the camera to record. Turn on Camera in Settings, then come back.")
+                .multilineTextAlignment(.center)
+            Button("Open Settings") {
+                if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+            }
+            .buttonStyle(.borderedProminent)
+        }
+        .padding(20)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .padding(30)
+    }
+
+    private func checkCamera() {
+        let status = AVCaptureDevice.authorizationStatus(for: .video)
+        cameraDenied = status == .denied || status == .restricted
     }
 
     private func processingOverlay(_ message: String) -> some View {
@@ -434,7 +477,30 @@ struct RecordView: View {
 
     // MARK: - Actions
 
+    /// iOS switches the camera off when the app is left, so save what there is.
+    private func leftApp() {
+        if countdown != nil {
+            toggleRecording()   // cancels it
+        } else if coordinator.isRecording, !isFinishing {
+            stoppedEarly = true
+            toggleRecording()   // stops and saves
+        }
+    }
+
+    /// A 30 s recording needs about 0.4 GB while it is being saved.
+    private static let minimumFreeBytes: Int64 = 1_000_000_000
+
+    private var hasSpace: Bool {
+        let values = try? SessionStore.root.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        guard let free = values?.volumeAvailableCapacityForImportantUsage, free > 0 else { return true }
+        return free > Self.minimumFreeBytes
+    }
+
     private func toggleRecording() {
+        if countdown == nil, !coordinator.isRecording {
+            stoppedEarly = false
+            guard hasSpace else { result = .noSpace; return }
+        }
         if countdown != nil {
             // Tapping during the countdown cancels it.
             countdownTask?.cancel()
@@ -530,11 +596,24 @@ struct RecordView: View {
     /// (the post-hoc pose pass that writes the CSVs) starts from there.
     private func finishRecording() async {
         isFinishing = true
+        // Time to finish the files if the app is being left.
+        var task = UIBackgroundTaskIdentifier.invalid
+        task = UIApplication.shared.beginBackgroundTask(withName: "Save recording") {
+            UIApplication.shared.endBackgroundTask(task)
+            task = .invalid
+        }
+        defer { if task != .invalid { UIApplication.shared.endBackgroundTask(task) } }
         coordinator.testID = selectedTest.rawValue   // chosen before recording
         let session = await coordinator.stopRecording()
         isFinishing = false
         guard let session else {
-            result = .failed("The recording couldn't be saved.")
+            result = .notSaved
+            return
+        }
+        // Tapped twice by accident: nothing in it to measure.
+        guard session.duration >= 1 else {
+            store.delete(session)
+            result = .tooShort
             return
         }
         // The test was chosen before recording; Edit recording opens next.
@@ -563,10 +642,15 @@ struct RecordView: View {
 
     private var resultTitle: String {
         switch result {
-        case .saved(let tracked, _, _): return tracked == 0 ? "No body found" : "Recording saved"
+        case .saved(let tracked, _, let test):
+            if tracked == 0 { return "No \(test.subject) found" }
+            return captureWarning == nil ? "Recording saved" : "Saved, but record it again"
         case .later:                    return "Saved for later"
         case .failed:                   return "Couldn't finish processing"
         case .notRecorded:              return "Recording didn't start"
+        case .notSaved:                 return "Recording not saved"
+        case .tooShort:                 return "Too short to use"
+        case .noSpace:                  return "iPhone storage is almost full"
         case nil:                       return ""
         }
     }
@@ -575,8 +659,8 @@ struct RecordView: View {
         switch result {
         case .saved(let tracked, let frames, let test):
             var text = tracked == 0
-                ? "\(test.label): the person wasn't tracked in any frame. Open it in Sessions to see why."
-                : "\(test.label): the person was tracked in \(tracked) of \(frames) frames."
+                ? "\(test.label): no \(test.subject) \(test.isFoot ? "were" : "was") found anywhere in the recording. Open it in Sessions to see why."
+                : "\(test.label): the \(test.subject) \(test.isFoot ? "were" : "was") tracked in \(tracked) of \(frames) frames."
             // A recording with no usable depth looks perfect on screen: the
             // skeleton comes from the camera image. Say so now, while the
             // person is still there to record again.
@@ -588,6 +672,12 @@ struct RecordView: View {
             return message + "\n\nThe recording itself is saved. Open it in Sessions and tap Process recording to try again."
         case .notRecorded:
             return "The camera wasn't ready, so nothing was recorded. Please try again."
+        case .notSaved:
+            return "Something went wrong while saving, so this recording is lost. Please record the test again."
+        case .tooShort:
+            return "The recording was less than a second long, so it was thrown away."
+        case .noSpace:
+            return "Free up at least 1 GB in Settings > General > iPhone Storage, then record again."
         case nil:
             return ""
         }

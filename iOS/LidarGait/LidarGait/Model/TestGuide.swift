@@ -19,6 +19,9 @@ extension MDSTest {
         return rawValue.hasSuffix("a") ? "right" : "left"
     }
 
+    /// What the measurements look for, for messages.
+    var subject: String { isHand ? "hand" : isFoot ? "feet" : isSpine ? "spine" : "body" }
+
     /// "Right hand", "Left foot"; nil for tests of the whole body.
     var sideLabel: String? {
         side.map { "\($0.capitalized) \(isHand ? "hand" : "foot")" }
@@ -107,7 +110,7 @@ extension MDSTest {
         case .gait:
             return TestGuide(
                 summary: "Walk toward the phone at a normal pace, then turn around and walk back.",
-                steps: ["Start 4 to 5 m (13 to 16 feet) from the phone, facing it.",
+                steps: ["Start about 4 m (13 feet) from the phone, facing it. Beyond 5 m the phone can't measure.",
                         "Walk toward it at your normal pace, arms swinging freely.",
                         "Turn around about 1.5 m (5 feet) before the phone, while your feet are still in view.",
                         "Walk back to where you started."],
@@ -122,7 +125,7 @@ extension MDSTest {
                         "Walk through the doorway toward the phone at your normal pace.",
                         "Turn all the way around, walk back, and turn around again.",
                         "If the feet get stuck, keep recording."],
-                camera: ["Put the phone upright on something steady, about waist height, up to 5 m (16 feet) from the doorway.",
+                camera: ["Put the phone upright on something steady, about waist height, no more than 4 m (13 feet) from the doorway.",
                          "The whole body, head to feet, must stay in view."],
                 safety: "Falls are common in this test. Have someone close enough to help.")
         case .postural:

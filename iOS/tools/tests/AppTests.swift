@@ -8,6 +8,8 @@
 // Plain assertions instead of XCTest: the project has no test target, and this
 // runs anywhere Xcode is installed, without a simulator.
 import Foundation
+import CoreGraphics
+import ImageIO
 import simd
 
 var failures: [String] = []
@@ -426,6 +428,32 @@ func testSteadyBox() {
     check(SteadyBox([], window: 120).box(at: 5) == nil, "nobody found, no box")
 }
 
+// MARK: - Processing again
+
+func testDepthArchive() {
+    // One 4x2 frame of awkward values, stored as the app stores it.
+    let depth: [UInt16] = [0, 1, 255, 256, 1234, 5000, 65534, 65535], conf: [UInt8] = [0, 1, 2, 0, 1, 2, 2, 0]
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("archive-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    func png(_ data: Data, _ bits: Int, _ path: String) {
+        let url = dir.appendingPathComponent(path)
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        var info = CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue)
+        if bits == 16 { info.insert(.byteOrder16Little) }
+        let image = CGImage(width: 4, height: 2, bitsPerComponent: bits, bitsPerPixel: bits, bytesPerRow: 4 * bits / 8,
+                            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: info, provider: CGDataProvider(data: data as CFData)!,
+                            decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+        let out = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil)!
+        CGImageDestinationAddImage(out, image, nil); CGImageDestinationFinalize(out)
+    }
+    png(depth.withUnsafeBufferPointer { Data(buffer: $0) }, 16, "depth/000000.png")
+    png(Data(conf), 8, "confidence/000000.png")
+    let d = DepthArchive.gray(dir.appendingPathComponent("depth/000000.png"), width: 4, height: 2, bytesPerSample: 2)
+    check(d.map { $0.withUnsafeBytes { Array($0.bindMemory(to: UInt16.self)) } } == depth, "depth comes back from its PNG exactly")
+    check(DepthArchive.gray(dir.appendingPathComponent("confidence/000000.png"), width: 4, height: 2, bytesPerSample: 1) == Data(conf), "so does confidence")
+    check(DepthArchive.gray(dir.appendingPathComponent("depth/000009.png"), width: 4, height: 2, bytesPerSample: 2) == nil, "a missing frame is reported, not zeros")
+}
+
 // MARK: - Which hand
 
 func testHandLabelNote() {
@@ -482,6 +510,7 @@ struct AppTests {
         testHandLabelNote()
         testFootRules()
         testSteadyBox()
+        testDepthArchive()
 
         if failures.isEmpty {
             print("All \(passed) checks passed.")

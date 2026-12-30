@@ -18,6 +18,8 @@ struct EditRecordingView: View {
     let session: Session
     /// The test to start from (the last one used, or the recording's own).
     let test: MDSTest
+    /// Something to know about this recording, shown first.
+    var notice: String? = nil
     var onProcess: (_ crop: Range<Int>, _ rotation: Int, _ test: MDSTest) -> Void
     var onLater: () -> Void
 
@@ -39,6 +41,9 @@ struct EditRecordingView: View {
     /// whether it is still running.
     @State private var detectedRotation: Int?
     @State private var detecting = false
+    /// Loaded, and the rotation check finished: processing earlier would use
+    /// the wrong way up.
+    @State private var ready = false
     @State private var player: AVPlayer?
     /// Presentation time of every video frame, so frame i can be shown
     /// exactly: a recording's frames aren't spaced at exactly 1/60 s.
@@ -66,6 +71,13 @@ struct EditRecordingView: View {
                 }
                 .frame(maxHeight: .infinity)
 
+                if let notice {
+                    Label(notice, systemImage: "exclamationmark.triangle.fill")
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
                 Text(rotationNote)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(detectedRotation != nil && detectedRotation != 0 ? .orange : .secondary)
@@ -86,7 +98,7 @@ struct EditRecordingView: View {
                         Text(time(end))
                     }
                     .font(.caption.monospacedDigit())
-                    legend
+                    if CropSuggestion.applies(to: chosenTest) { legend }
                 }
 
                 HStack(spacing: 8) {
@@ -96,6 +108,7 @@ struct EditRecordingView: View {
                         Label("Auto", systemImage: "wand.and.stars").frame(maxWidth: .infinity)
                     }
                     .disabled(suggestion == nil)
+                    .opacity(CropSuggestion.applies(to: chosenTest) ? 1 : 0.4)
 
                     Button {
                         apply(0..<frameCount)
@@ -110,6 +123,7 @@ struct EditRecordingView: View {
                         Label(rotation == 0 ? "Rotate" : "\(rotation * 90)°", systemImage: "rotate.right")
                             .frame(maxWidth: .infinity)
                     }
+                    .disabled(!ready)
                 }
                 .buttonStyle(.bordered)
                 .labelStyle(.titleAndIcon)
@@ -125,7 +139,7 @@ struct EditRecordingView: View {
                         .padding(.vertical, 4)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(!TestPicker.available(chosenTest))
+                .disabled(!ready || !TestPicker.available(chosenTest))
             }
             .padding()
             .navigationTitle("Edit recording")
@@ -148,9 +162,10 @@ struct EditRecordingView: View {
     private var testMenu: some View {
         Button { showTestPicker = true } label: {
             HStack {
-                Image(systemName: chosenTest.isHand ? "hand.raised" : chosenTest.isFoot ? "shoeprints.fill" : "figure.walk")
+                Image(systemName: chosenTest.isHand ? "hand.raised" : chosenTest.isFoot ? "shoeprints.fill"
+                      : chosenTest.isSpine ? "figure.stand" : "figure.walk")
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Test (chosen before recording)").font(.caption2).foregroundStyle(.secondary)
+                    Text("Test").font(.caption2).foregroundStyle(.secondary)
                     Text(chosenTest.label).font(.callout.weight(.semibold)).lineLimit(1)
                 }
                 Spacer()
@@ -181,7 +196,9 @@ struct EditRecordingView: View {
             let x = { (frame: Double) in CGFloat(frame / Double(max(frameCount, 1))) * w }
             ZStack(alignment: .leading) {
                 RoundedRectangle(cornerRadius: 6).fill(Color.gray.opacity(0.25))
-                ForEach(Array(samples.enumerated()), id: \.offset) { _, s in
+                // The live checks look for a whole body, so on a hand, foot or
+                // posture test they'd paint a good recording red.
+                ForEach(Array((CropSuggestion.applies(to: chosenTest) ? samples : []).enumerated()), id: \.offset) { _, s in
                     Rectangle()
                         .fill(color(for: s))
                         .frame(width: max(2, w / CGFloat(max(samples.count, 1))))
@@ -245,13 +262,13 @@ struct EditRecordingView: View {
             return "The whole recording is kept. Drag the white handles to keep just the part where the hand is doing the test."
         }
         if chosenTest.isSpine {
-            return "Posture: stand naturally with eyes open (as the web app asks). Drag the white handles to keep the part where you're standing still."
+            return "The whole recording is kept. Drag the white handles to keep just the part where the person is standing still."
         }
         if chosenTest.isFoot {
             return "The whole recording is kept. Drag the white handles to keep just the part where the foot is doing the test."
         }
         if samples.isEmpty {
-            return "No live checks were saved for this recording, so there's no suggestion. Drag the white handles to cut the start or end; Rotate if the phone wasn't upright."
+            return "Drag the white handles to cut the start or end; Rotate if the phone wasn't upright."
         }
         if suggestion == nil {
             return "No stretch had the whole body in view. Drag the handles to keep the best part, or keep the whole recording."
@@ -263,7 +280,7 @@ struct EditRecordingView: View {
         if detecting { return "Checking which way up the recording is…" }
         switch detectedRotation {
         case nil:
-            return rotation == 0 ? "Rotation: as recorded" : "Rotation: \(rotation * 90)° (set by hand)"
+            return rotation == 0 ? "Upright as recorded" : "Rotated \(rotation * 90)°"
         case let d? where d == rotation:
             return d == 0 ? "Upright as recorded (checked automatically)"
                           : "Phone wasn't upright: rotated \(d * 90)° automatically"
@@ -303,6 +320,7 @@ struct EditRecordingView: View {
     }
 
     private func load() async {
+        defer { ready = true }
         guard let manifest = SessionStore.manifest(at: session.url) else { return }
         frameCount = max(manifest.frameCount, 1)
         frameRate = manifest.frameRate > 0 ? manifest.frameRate : 60
@@ -459,7 +477,11 @@ struct TestPicker: View {
                         selection = test
                         dismiss()
                     } label: {
-                        Text(test.sideLabel ?? "Use this test")
+                        // The tick marks the side in use now.
+                        HStack(spacing: 6) {
+                            if test == selection, test.sideLabel != nil { Image(systemName: "checkmark") }
+                            Text(test.sideLabel ?? "Use this test")
+                        }
                             .font(.title3.weight(.semibold))
                             .frame(maxWidth: .infinity, minHeight: 36)
                     }

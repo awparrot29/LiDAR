@@ -232,6 +232,8 @@ final class ARSessionCoordinator: NSObject, ObservableObject, ARSessionDelegate 
             return SessionStore.session(at: url)
         } catch {
             print("Failed to finalize recording: \(error)")
+            // Unusable, and invisible in the list: don't let it fill the phone.
+            try? FileManager.default.removeItem(at: url)
             self.writer = nil
             self.sessionURL = nil
             return nil
